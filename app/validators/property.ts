@@ -12,10 +12,12 @@ export const createPropertyValidator = vine.compile(
     price: vine.number(),
     currency: vine.enum(CURRENCIES_ENUM),
     address: vine.string(),
-    bedrooms: vine.number(),
-    bathrooms: vine.number(),
-    toilets: vine.number(),
+    bedrooms: vine.number().min(0).optional(),
+    bathrooms: vine.number().min(0).optional(),
+    toilets: vine.number().min(0).optional(),
     street: vine.string(),
+    append: vine.string().maxLength(50).optional(),
+    meta: vine.string().optional(),
 
     stateId: vine.string().exists(async (db, value) => {
       const state = await db.from('states').where('id', value).first()
@@ -47,11 +49,12 @@ export const updatePropertyValidator = vine.compile(
       price: vine.number(),
       currency: vine.enum(CURRENCIES_ENUM),
       address: vine.string(),
-      bedrooms: vine.number(),
-      bathrooms: vine.number(),
-      toilets: vine.number(),
+      bedrooms: vine.number().min(0).optional(),
+      bathrooms: vine.number().min(0).optional(),
+      toilets: vine.number().min(0).optional(),
       street: vine.string(),
-      append: vine.string().optional(),
+      append: vine.string().maxLength(50).optional(),
+      meta: vine.string().optional(),
 
       stateId: vine.string().exists(async (db, value) => {
         const state = await db.from('states').where('id', value).first()

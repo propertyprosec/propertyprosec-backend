@@ -6,6 +6,31 @@ export const ESCROW = {
   FEEDBACK_DAYS: 3, // buyer must respond within this window after delivery
 } as const
 
+export type PropertyChannel = 'house_sale' | 'land_sale' | 'rent' | 'product'
+
+export interface ChannelEscrowRule {
+  vatRate: number
+  platformFeeRate: number
+  affiliateRate: number
+  deliveryDays: number
+  feedbackDays: number
+}
+
+const DEFAULT_CHANNEL_RULE: ChannelEscrowRule = {
+  vatRate: ESCROW.VAT_RATE,
+  platformFeeRate: ESCROW.PLATFORM_FEE_RATE,
+  affiliateRate: ESCROW.AFFILIATE_RATE,
+  deliveryDays: ESCROW.DELIVERY_DAYS,
+  feedbackDays: ESCROW.FEEDBACK_DAYS,
+}
+
+export const CHANNEL_ESCROW_RULES: Record<PropertyChannel, ChannelEscrowRule> = {
+  house_sale: { ...DEFAULT_CHANNEL_RULE },
+  land_sale: { ...DEFAULT_CHANNEL_RULE },
+  rent: { ...DEFAULT_CHANNEL_RULE },
+  product: { ...DEFAULT_CHANNEL_RULE },
+}
+
 export const ORDER_STATUS = [
   'IN_ESCROW',
   'DELIVERED',

@@ -1,4 +1,5 @@
 import { getErrorObject } from '#helpers/error'
+import { mergeJsonMeta } from '#helpers/general'
 import Product from '#models/product'
 import Subscription from '#models/subscription'
 import User from '#models/user'
@@ -187,6 +188,7 @@ export default class ProductsController {
           subcategoryId: payload.subcategoryId || null,
           address: payload.address || '',
           currency: payload.currency || 'NGN',
+          meta: mergeJsonMeta(null, payload.meta),
           userId: targetUserIdForProduct,
           views: 0,
           countryId: NIGERIA_COUNTRY_ID,
@@ -302,7 +304,7 @@ export default class ProductsController {
       }
 
       const isSubscribed = user.subscriptionStatus === 'active' || user.role === 'admin'
-      const { files, removedImages, ...payload } =
+      const { files, removedImages, meta: incomingMeta, ...payload } =
         await request.validateUsing(updateProductValidator)
 
       const existingFiles = await product.related('files').query()
@@ -387,6 +389,9 @@ export default class ProductsController {
       await product
         .merge({
           ...payload,
+          ...(incomingMeta !== undefined
+            ? { meta: mergeJsonMeta(product.meta, incomingMeta) }
+            : {}),
           subcategoryId:
             payload.subcategoryId !== undefined
               ? payload.subcategoryId || null

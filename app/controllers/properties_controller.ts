@@ -1,4 +1,5 @@
 import { getErrorObject } from '#helpers/error'
+import { mergeJsonMeta } from '#helpers/general'
 import Property from '#models/property'
 import { createPropertyValidator, updatePropertyValidator } from '#validators/property'
 import type { HttpContext } from '@adonisjs/core/http'
@@ -147,6 +148,11 @@ export default class PropertiesController {
         try {
           property = await Property.create({
             ...payload,
+            bedrooms: payload.bedrooms ?? 0,
+            bathrooms: payload.bathrooms ?? 0,
+            toilets: payload.toilets ?? 0,
+            append: payload.append,
+            meta: mergeJsonMeta(null, payload.meta),
             status: 'draft',
             userId: targetUserIdForProperty,
             availability: 'available',
@@ -372,11 +378,18 @@ export default class PropertiesController {
         property.defaultImageUrl = firstImage ? firstImage.fileUrl : undefined
       }
 
-      const { files: _, removedImages: __, ...restPayload } = payload
+      const { files: _, removedImages: __, meta: incomingMeta, ...restPayload } = payload
       if (property.status === 'rejected' && user.role !== 'admin') {
         property.status = 'draft'
       }
-      await property.merge(restPayload).save()
+      await property
+        .merge({
+          ...restPayload,
+          ...(incomingMeta !== undefined
+            ? { meta: mergeJsonMeta(property.meta, incomingMeta) }
+            : {}),
+        })
+        .save()
 
       logger.info('Property updated successfully')
       return response.ok({

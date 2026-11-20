@@ -1,5 +1,6 @@
 import { getErrorObject } from '#helpers/error'
 import Order from '#models/order'
+import Property from '#models/property'
 import EscrowService from '#services/escrow'
 import { ESCROW } from '#constants/escrow'
 import type { HttpContext } from '@adonisjs/core/http'
@@ -19,6 +20,47 @@ const noteValidator = vine.compile(
 )
 
 export default class OrdersController {
+  private async enrichOrdersWithPropertyContext(orders: any[]) {
+    const propertyIds = Array.from(
+      new Set(
+        orders
+          .filter((order) => order.itemType === 'property' && order.itemId)
+          .map((order) => String(order.itemId))
+      )
+    )
+
+    const propertyContextById = new Map<
+      string,
+      { propertyCategory: string | null; propertyType: string | null }
+    >()
+
+    if (propertyIds.length > 0) {
+      const properties = await Property.query().whereIn('id', propertyIds).preload('category')
+      for (const property of properties) {
+        propertyContextById.set(property.id, {
+          propertyCategory: property.category?.name ?? null,
+          propertyType: property.type ?? null,
+        })
+      }
+    }
+
+    return orders.map((order) => {
+      if (order.itemType !== 'property') {
+        return {
+          ...order,
+          propertyCategory: null,
+          propertyType: null,
+        }
+      }
+      const context = propertyContextById.get(String(order.itemId))
+      return {
+        ...order,
+        propertyCategory: context?.propertyCategory ?? null,
+        propertyType: context?.propertyType ?? null,
+      }
+    })
+  }
+
   /** GET /orders?role=buyer|vendor  (admin sees all; ?status= filters) */
   async index({ auth, request, response }: HttpContext) {
     try {
@@ -38,6 +80,7 @@ export default class OrdersController {
 
       const orders = await q.orderBy('createdAt', 'desc').paginate(page, limit)
       const json = orders.toJSON()
+      json.data = await this.enrichOrdersWithPropertyContext(json.data)
       // vendor only sees buyer contact details for orders that are in escrow or later
       return response.ok({ success: true, data: json })
     } catch (error) {
@@ -52,7 +95,8 @@ export default class OrdersController {
       if (user.role !== 'admin' && order.buyerId !== user.id && order.vendorId !== user.id) {
         return response.forbidden({ success: false, message: 'Not allowed' })
       }
-      return response.ok({ success: true, data: order })
+      const [enriched] = await this.enrichOrdersWithPropertyContext([order.toJSON()])
+      return response.ok({ success: true, data: enriched })
     } catch (error) {
       return response.badRequest(getErrorObject(error))
     }

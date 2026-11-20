@@ -1,4 +1,5 @@
 import { getErrorObject } from '#helpers/error'
+import { parseJsonObject } from '#helpers/general'
 import { koboToNaira } from '#helpers/currency'
 import { calculateLoanDetails, calculateOutstandingBalance, parseLoanDuration } from '#helpers/loan'
 import InspectionDetail from '#models/inspection_detail'
@@ -202,10 +203,34 @@ export default class TransactionsController {
               message: 'You cannot purchase your own product',
             })
           }
-          finalAmount = computeEscrowSplit(Number(targetProduct.price)).total
+          const rawQty = metadata?.quantity !== undefined ? Number(metadata.quantity) : 1
+          if (!Number.isFinite(rawQty) || rawQty < 1 || !Number.isInteger(rawQty)) {
+            return response.badRequest({
+              success: false,
+              message: 'Quantity must be a whole number of at least 1',
+            })
+          }
+          const productMeta = parseJsonObject(targetProduct.meta)
+          const minOrderQuantity = Math.max(1, Math.floor(Number(productMeta.minOrderQuantity || 1)))
+          if (rawQty < minOrderQuantity) {
+            return response.badRequest({
+              success: false,
+              message: `Minimum order quantity for this product is ${minOrderQuantity}`,
+            })
+          }
+          if (rawQty > Number(targetProduct.quantity)) {
+            return response.badRequest({
+              success: false,
+              message: `Only ${targetProduct.quantity} unit(s) available in stock`,
+            })
+          }
+          const totalBasePrice = Math.round(Number(targetProduct.price) * rawQty * 100) / 100
+          finalAmount = computeEscrowSplit(totalBasePrice).total
           transactionMetadata.productId = metadata.productId
-          transactionMetadata.productTitle = targetProduct.title
+          transactionMetadata.productTitle =
+            rawQty > 1 ? `${targetProduct.title} (x${rawQty})` : targetProduct.title
           transactionMetadata.currency = (targetProduct.currency as any) || 'NGN'
+          transactionMetadata.quantity = rawQty
           transactionMetadata.deliveryAddress = metadata.deliveryAddress
           break
         }
@@ -758,12 +783,23 @@ export default class TransactionsController {
     meta: PaystackMetadata
   ) {
     const product = await Product.findOrFail(meta.productId)
-    if (Number(product.quantity) < 1) throw new Error('Product is sold out')
+    const purchasedQty = Math.max(1, Math.floor(Number(meta.quantity || 1)))
+    if (Number(product.quantity) < purchasedQty) {
+      throw new Error(
+        Number(product.quantity) < 1
+          ? 'Product is sold out'
+          : `Only ${product.quantity} unit(s) available in stock`
+      )
+    }
 
-    const split = computeEscrowSplit(Number(product.price))
+    const totalBasePrice = Math.round(Number(product.price) * purchasedQty * 100) / 100
+    const split = computeEscrowSplit(totalBasePrice)
     if (amountInNaira + 0.01 < split.total) {
       throw new Error('Paid amount is less than the price plus VAT')
     }
+
+    const orderTitle =
+      purchasedQty > 1 ? `${product.title} (x${purchasedQty})` : product.title
 
     const transaction = await Transaction.create({
       userId: user.id,
@@ -775,7 +811,7 @@ export default class TransactionsController {
       actualAmount: amountInNaira,
       date: DateTime.now().toISO(),
       currency: (product.currency as any) || 'NGN',
-      narration: `Product purchase (escrow): ${product.title}`,
+      narration: `Product purchase (escrow): ${orderTitle}`,
       providerStatus: 'success',
       provider: 'PAYSTACK',
       reference: reference || paystackResponse.reference || 'PRD-' + nanoid(),
@@ -788,8 +824,8 @@ export default class TransactionsController {
       vendorId: product.userId,
       itemType: 'product',
       itemId: product.id,
-      itemTitle: product.title,
-      price: Number(product.price),
+      itemTitle: orderTitle,
+      price: totalBasePrice,
       currency: product.currency || 'NGN',
       reference: transaction.reference,
       amountPaid: amountInNaira,
@@ -797,7 +833,7 @@ export default class TransactionsController {
       deliveryAddress: meta.deliveryAddress,
     })
 
-    product.quantity = Number(product.quantity) - 1
+    product.quantity = Math.max(0, Number(product.quantity) - purchasedQty)
     if (product.quantity <= 0) product.availability = 'sold'
     await product.save()
 

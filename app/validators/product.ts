@@ -19,6 +19,7 @@ export const createProductValidator = vine.compile(
     brand: vine.string().maxLength(100).optional(),
     model: vine.string().maxLength(100).optional(),
     specifications: vine.string().optional(),
+    meta: vine.string().optional(),
 
     // Inventory
     negotiable: vine.boolean().optional(),
@@ -73,6 +74,7 @@ export const updateProductValidator = vine.compile(
     brand: vine.string().maxLength(100).optional(),
     model: vine.string().maxLength(100).optional(),
     specifications: vine.string().optional(),
+    meta: vine.string().optional(),
 
     // Inventory
     negotiable: vine.boolean().optional(),
