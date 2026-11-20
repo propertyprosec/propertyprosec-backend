@@ -1,8 +1,6 @@
 import { getErrorObject } from '#helpers/error'
 import { koboToNaira } from '#helpers/currency'
-import { calculateLoanDetails, parseLoanDuration } from '#helpers/loan'
-import { AFFILIATE_COMMISSION_RATES } from '#constants/general'
-import { CATEGORY_IDS } from '#database/seeders/Acategory_seeder'
+import { calculateLoanDetails, calculateOutstandingBalance, parseLoanDuration } from '#helpers/loan'
 import InspectionDetail from '#models/inspection_detail'
 import Loan from '#models/loan'
 import LoanRepayment from '#models/loan_repayment'
@@ -13,7 +11,6 @@ import PropertyPurchase from '#models/property_purchase'
 import Subscription from '#models/subscription'
 import Transaction from '#models/transaction'
 import User from '#models/user'
-import Wallet from '#models/wallet'
 import PaymentService from '#services/payment'
 import type { HttpContext } from '@adonisjs/core/http'
 import { DateTime } from 'luxon'
@@ -21,6 +18,13 @@ import { nanoid } from 'nanoid'
 import mail from '@adonisjs/mail/services/main'
 import PropertyPurchaseNotification from '#mails/property_purchase_notification'
 import PaystackService from '#services/paystack'
+import Product from '#models/product'
+import Order from '#models/order'
+import EscrowService from '#services/escrow'
+import SubscriptionLifecycleService from '#services/subscription_lifecycle'
+import CoInvestmentProject from '#models/co_investment_project'
+import CoInvestmentsController from '#controllers/co_investments_controller'
+import { computeEscrowSplit } from '#helpers/escrow'
 import { TransactionMetadata, PaystackMetadata } from '../interfaces/payment.js'
 
 export default class TransactionsController {
@@ -121,6 +125,8 @@ export default class TransactionsController {
         ...metadata,
       }
 
+      let finalAmount = Number(amount)
+
       // Add type-specific metadata
       switch (type) {
         case 'subscription':
@@ -140,29 +146,183 @@ export default class TransactionsController {
             })
           }
           transactionMetadata.propertyId = metadata.propertyId
+          if (metadata.inspectionDate) {
+            transactionMetadata.inspectionDate = metadata.inspectionDate
+          }
           break
-        case 'property_purchase':
+        case 'property_purchase': {
           if (!metadata?.propertyId || !metadata?.propertyTitle) {
             return response.badRequest({
               success: false,
               message: 'Property ID and title are required for property purchase',
             })
           }
+          const targetProperty = await Property.find(metadata.propertyId)
+          if (!targetProperty) {
+            return response.notFound({
+              success: false,
+              message: 'Property not found',
+            })
+          }
+          if (targetProperty.availability === 'sold') {
+            return response.badRequest({
+              success: false,
+              message: 'This property has already been sold',
+            })
+          }
+          if (targetProperty.userId === user.id) {
+            return response.badRequest({
+              success: false,
+              message: 'You cannot purchase your own property',
+            })
+          }
+          finalAmount = computeEscrowSplit(Number(targetProperty.price)).total // price + 7.5% VAT
           transactionMetadata.propertyId = metadata.propertyId
-          transactionMetadata.propertyTitle = metadata.propertyTitle
-          transactionMetadata.currency = metadata.currency || 'NGN'
+          transactionMetadata.propertyTitle = targetProperty.title || metadata.propertyTitle
+          transactionMetadata.currency = targetProperty.currency || metadata.currency || 'NGN'
           break
-        case 'loan_repayment':
+        }
+        case 'product_purchase': {
+          if (!metadata?.productId) {
+            return response.badRequest({
+              success: false,
+              message: 'Product ID is required for product purchase',
+            })
+          }
+          const targetProduct = await Product.find(metadata.productId)
+          if (!targetProduct || targetProduct.status !== 'published') {
+            return response.notFound({ success: false, message: 'Product not found' })
+          }
+          if (targetProduct.availability === 'sold' || Number(targetProduct.quantity) < 1) {
+            return response.badRequest({ success: false, message: 'Product is sold out' })
+          }
+          if (targetProduct.userId === user.id) {
+            return response.badRequest({
+              success: false,
+              message: 'You cannot purchase your own product',
+            })
+          }
+          finalAmount = computeEscrowSplit(Number(targetProduct.price)).total
+          transactionMetadata.productId = metadata.productId
+          transactionMetadata.productTitle = targetProduct.title
+          transactionMetadata.currency = (targetProduct.currency as any) || 'NGN'
+          transactionMetadata.deliveryAddress = metadata.deliveryAddress
+          break
+        }
+        case 'co_investment': {
+          if (!metadata?.projectId || !metadata?.slots) {
+            return response.badRequest({
+              success: false,
+              message: 'Project ID and slots are required for co-investment',
+            })
+          }
+          const project = await CoInvestmentProject.find(metadata.projectId)
+          if (!project) {
+            return response.notFound({
+              success: false,
+              message: 'Co-investment project not found',
+            })
+          }
+          if (project.status !== 'OPEN') {
+            return response.badRequest({
+              success: false,
+              message: `Co-investment project is currently ${project.status}`,
+            })
+          }
+          const requestedSlots = Math.floor(Number(metadata.slots))
+          if (!Number.isFinite(requestedSlots) || requestedSlots < 1) {
+            return response.badRequest({
+              success: false,
+              message: 'Slots must be at least 1',
+            })
+          }
+          if (requestedSlots > Number(project.availableSlots)) {
+            return response.badRequest({
+              success: false,
+              message: `Only ${project.availableSlots} slots remain available`,
+            })
+          }
+          finalAmount = Math.round(Number(project.pricePerSlot) * requestedSlots * 100) / 100
+          transactionMetadata.projectId = project.id
+          transactionMetadata.slots = requestedSlots
+          transactionMetadata.projectTitle = project.title
+          transactionMetadata.currency = (project.currency as any) || 'NGN'
+          break
+        }
+        case 'loan_repayment': {
           if (!metadata?.loanId) {
             return response.badRequest({
               success: false,
               message: 'Loan ID is required for loan repayment',
             })
           }
+          const targetLoan = await Loan.query()
+            .where('id', metadata.loanId)
+            .preload('repayments')
+            .first()
+
+          if (!targetLoan) {
+            return response.notFound({
+              success: false,
+              message: 'Loan not found',
+            })
+          }
+
+          if (targetLoan.userId !== user.id) {
+            return response.unauthorized({
+              success: false,
+              message: 'Unauthorized: You can only repay your own loan',
+            })
+          }
+
+          if (targetLoan.loanStatus !== 'disbursed' && targetLoan.loanStatus !== 'overdue') {
+            return response.badRequest({
+              success: false,
+              message: 'Only disbursed or overdue loans can be repaid',
+            })
+          }
+
+          const loanPrincipal = parseFloat(targetLoan.loanAmount)
+          const durationInMonths = parseLoanDuration(targetLoan.loanDuration)
+          const parsedLoanMeta = targetLoan.meta ? JSON.parse(targetLoan.meta) : {}
+          const disbursementDate = parsedLoanMeta.disbursement?.disbursedAt
+            ? DateTime.fromISO(parsedLoanMeta.disbursement.disbursedAt)
+            : targetLoan.createdAt
+
+          const totalPaidSoFar = targetLoan.repayments
+            .filter((r) => r.repaymentStatus === 'SUCCESS')
+            .reduce((sum, r) => sum + Number(r.repaymentAmount), 0)
+
+          const outstanding = calculateOutstandingBalance(
+            loanPrincipal,
+            totalPaidSoFar,
+            targetLoan.interestRate,
+            durationInMonths,
+            disbursementDate
+          )
+
+          if (outstanding.totalOutstanding <= 0) {
+            return response.badRequest({
+              success: false,
+              message: 'This loan has already been fully repaid',
+            })
+          }
+
+          const requestedAmount = Number(metadata.repaymentAmount || amount)
+          if (!requestedAmount || requestedAmount <= 0) {
+            return response.badRequest({
+              success: false,
+              message: 'Repayment amount must be greater than zero',
+            })
+          }
+
+          // Cap repayment amount at total outstanding balance (allowing up to 1 Naira rounding ceiling)
+          finalAmount = Math.min(requestedAmount, Math.ceil(outstanding.totalOutstanding))
           transactionMetadata.loanId = metadata.loanId
-          transactionMetadata.repaymentAmount = metadata.repaymentAmount
+          transactionMetadata.repaymentAmount = finalAmount
           transactionMetadata.repaymentType = metadata.repaymentType || 'FULL'
           break
+        }
         default:
           return response.badRequest({
             success: false,
@@ -173,7 +333,7 @@ export default class TransactionsController {
       const config = {
         email: user.email,
         callbackUrl,
-        amount: amount,
+        amount: finalAmount,
         metadata: transactionMetadata,
       }
 
@@ -191,7 +351,7 @@ export default class TransactionsController {
       const payment = await Payment.create({
         userId: user.id,
         reference: paystackResponse.data.reference,
-        amount: amount,
+        amount: finalAmount,
         status: 'PENDING',
         provider: 'PAYSTACK',
         paymentMethod: 'CARD',
@@ -313,6 +473,25 @@ export default class TransactionsController {
             meta
           )
           break
+        case 'product_purchase':
+          transactionData = await this.handleProductPurchaseTransaction(
+            user,
+            amountInNaira,
+            paymentRef,
+            paystackResponse,
+            meta
+          )
+          break
+        case 'co_investment':
+          transactionData = await this.handleCoInvestmentTransaction(
+            user,
+            amountInNaira,
+            payment,
+            paymentRef,
+            paystackResponse,
+            meta
+          )
+          break
         case 'loan_repayment':
           transactionData = await this.handleLoanRepaymentTransaction(
             user,
@@ -387,6 +566,8 @@ export default class TransactionsController {
     user.subscriptionEndDate = sub.endDate
     user.subscriptionStartDate = sub.startDate
     await user.save()
+
+    await SubscriptionLifecycleService.restoreArchivedListings(user.id)
   }
 
   private async handleInspectionTransaction(
@@ -410,7 +591,7 @@ export default class TransactionsController {
       narration: `Inspection payment for property.`,
       providerStatus: 'success',
       provider: 'PAYSTACK',
-      reference: 'INS-' + nanoid(),
+      reference: _reference || paystackResponse.reference || 'INS-' + nanoid(),
       transactionTypeId: meta.propertyId,
       providerResponse: JSON.stringify(paystackResponse),
     })
@@ -418,11 +599,13 @@ export default class TransactionsController {
     const inspection = await InspectionDetail.create({
       inspectionAmount: amountInNaira,
       inspectionStatus: 'PENDING',
+      approvalStatus: 'pending',
       userId: meta.userId,
       name: meta.fullName,
       email: meta.email,
       phoneNumber: meta.phoneNumber,
       propertyId: meta.propertyId,
+      inspectionDate: (meta as any).inspectionDate || DateTime.now().plus({ days: 2 }).toISODate(),
     })
 
     const property = await Property.findOrFail(meta.propertyId)
@@ -442,6 +625,12 @@ export default class TransactionsController {
     paystackResponse: any,
     meta: PaystackMetadata
   ) {
+    const property = await Property.query().where('id', meta.propertyId).preload('category').firstOrFail()
+
+    if (amountInNaira + 0.01 < computeEscrowSplit(Number(property.price)).total) {
+      throw new Error('Paid amount is less than the property price plus VAT')
+    }
+
     const transaction = await Transaction.create({
       userId: user.id,
       transactionType: 'PROPERTY_PURCHASE',
@@ -455,7 +644,7 @@ export default class TransactionsController {
       narration: `Property purchase: ${meta.propertyTitle}`,
       providerStatus: 'success',
       provider: 'PAYSTACK',
-      reference: 'PROP-' + nanoid(),
+      reference: _reference || paystackResponse.reference || 'PROP-' + nanoid(),
       transactionTypeId: meta.propertyId,
       providerResponse: JSON.stringify(paystackResponse),
     })
@@ -465,7 +654,7 @@ export default class TransactionsController {
       propertyId: meta.propertyId,
       purchaseAmount: amountInNaira,
       currency: meta.currency || 'NGN',
-      purchaseStatus: 'COMPLETED',
+      purchaseStatus: 'PENDING', // held in escrow until released
       transactionReference: paystackResponse.reference,
       buyerName: meta.fullName,
       buyerEmail: meta.email,
@@ -473,8 +662,6 @@ export default class TransactionsController {
     })
 
     await Property.query().where('id', meta.propertyId).update({ availability: 'sold' })
-
-    const property = await Property.findOrFail(meta.propertyId)
 
     await mail.send(
       new PropertyPurchaseNotification({
@@ -489,66 +676,177 @@ export default class TransactionsController {
       })
     )
 
-    if (meta.affiliateId) {
-      const commissionRate =
-        property.categoryId === CATEGORY_IDS.SALE
-          ? AFFILIATE_COMMISSION_RATES.SALE
-          : AFFILIATE_COMMISSION_RATES.RENT_SHORTLET
-      await this.handleAffiliateCommission(amountInNaira, meta, 'property_purchase', commissionRate)
-    }
+    // Affiliate commission is settled when escrow releases (see EscrowService.release).
+    const order = await this.createEscrowOrder({
+      buyer: user,
+      vendorId: property.userId,
+      itemType: 'property',
+      itemId: property.id,
+      itemTitle: property.title,
+      price: Number(property.price),
+      currency: meta.currency || 'NGN',
+      reference: _reference || paystackResponse.reference,
+      amountPaid: amountInNaira,
+      affiliateId: meta.affiliateId,
+      deliveryAddress: property.address,
+    })
 
     return {
       transaction,
       purchase,
       property,
+      order,
     }
   }
 
-  private async handleAffiliateCommission(
-    amountInNaira: number,
-    meta: PaystackMetadata,
-    type: 'property_purchase',
-    commissionRate: number
-  ) {
-    const affliate = await User.query().where('id', meta.affiliateId).firstOrFail()
+  private async createEscrowOrder(p: {
+    buyer: User
+    vendorId: string
+    itemType: 'property' | 'product'
+    itemId: string
+    itemTitle?: string
+    price: number
+    currency: string
+    reference: string
+    amountPaid: number
+    affiliateId?: string
+    deliveryAddress?: string
+  }) {
+    const existing = await Order.query().where('paymentReference', p.reference).first()
+    if (existing) return existing
 
-    const affiliateAmount = amountInNaira * commissionRate
-
-    await Transaction.create({
-      userId: affliate.id,
-      transactionType: 'PROPERTY_PURCHASE',
-      amount: affiliateAmount,
-      type: type,
-      isVerified: true,
-      status: 'SUCCESS',
-      actualAmount: affiliateAmount,
-      date: DateTime.now().toISO(),
-      currency: 'NGN',
-      narration: `Affiliate commission for ${type === 'property_purchase' ? 'property purchase' : 'property'}`,
-      providerStatus: 'success',
-      provider: 'PAYSTACK',
-      reference: 'AFF-' + nanoid(),
-      propertyId: meta.propertyId,
-      providerResponse: JSON.stringify({ commission: true }),
-    })
-
-    let wallet = await Wallet.query()
-      .where('userId', affliate.id)
-      .where('type', 'affiliate')
-      .first()
-
-    if (!wallet) {
-      await Wallet.create({
-        userId: affliate.id,
-        type: 'affiliate',
-      })
+    let affiliateId: string | null = null
+    if (p.affiliateId && p.affiliateId !== p.buyer.id && p.affiliateId !== p.vendorId) {
+      const aff = await User.query().where('id', p.affiliateId).first()
+      if (aff && aff.role === 'affiliate') affiliateId = aff.id
     }
 
-    await Wallet.query()
-      .where('userId', affliate.id)
-      .where('type', 'affiliate')
-      .increment('balance', affiliateAmount)
-      .increment('totalBalance', affiliateAmount)
+    const split = computeEscrowSplit(p.price, !!affiliateId)
+    if (p.amountPaid + 0.01 < split.total) {
+      throw new Error('Paid amount is less than the price plus VAT')
+    }
+
+    return Order.create({
+      buyerId: p.buyer.id,
+      vendorId: p.vendorId,
+      affiliateId,
+      itemType: p.itemType,
+      itemId: p.itemId,
+      itemTitle: p.itemTitle ?? null,
+      currency: p.currency,
+      price: split.price,
+      vat: split.vat,
+      total: split.total,
+      platformFee: split.platformFee,
+      vendorAmount: split.vendorAmount,
+      affiliateAmount: split.affiliateAmount,
+      status: 'IN_ESCROW',
+      paymentReference: p.reference,
+      buyerName: p.buyer.fullName,
+      buyerEmail: p.buyer.email,
+      buyerPhone: p.buyer.phoneNumber,
+      deliveryAddress: p.deliveryAddress ?? null,
+      deliveryDeadline: EscrowService.deadlines(),
+    })
+  }
+
+  private async handleProductPurchaseTransaction(
+    user: User,
+    amountInNaira: number,
+    reference: string,
+    paystackResponse: any,
+    meta: PaystackMetadata
+  ) {
+    const product = await Product.findOrFail(meta.productId)
+    if (Number(product.quantity) < 1) throw new Error('Product is sold out')
+
+    const split = computeEscrowSplit(Number(product.price))
+    if (amountInNaira + 0.01 < split.total) {
+      throw new Error('Paid amount is less than the price plus VAT')
+    }
+
+    const transaction = await Transaction.create({
+      userId: user.id,
+      transactionType: 'PRODUCT_PURCHASE',
+      amount: amountInNaira,
+      type: 'product_purchase',
+      isVerified: true,
+      status: 'SUCCESS',
+      actualAmount: amountInNaira,
+      date: DateTime.now().toISO(),
+      currency: (product.currency as any) || 'NGN',
+      narration: `Product purchase (escrow): ${product.title}`,
+      providerStatus: 'success',
+      provider: 'PAYSTACK',
+      reference: reference || paystackResponse.reference || 'PRD-' + nanoid(),
+      transactionTypeId: product.id,
+      providerResponse: JSON.stringify(paystackResponse),
+    })
+
+    const order = await this.createEscrowOrder({
+      buyer: user,
+      vendorId: product.userId,
+      itemType: 'product',
+      itemId: product.id,
+      itemTitle: product.title,
+      price: Number(product.price),
+      currency: product.currency || 'NGN',
+      reference: transaction.reference,
+      amountPaid: amountInNaira,
+      affiliateId: meta.affiliateId,
+      deliveryAddress: meta.deliveryAddress,
+    })
+
+    product.quantity = Number(product.quantity) - 1
+    if (product.quantity <= 0) product.availability = 'sold'
+    await product.save()
+
+    return { transaction, order }
+  }
+
+  private async handleCoInvestmentTransaction(
+    user: User,
+    amountInNaira: number,
+    payment: Payment | null,
+    reference: string,
+    paystackResponse: any,
+    meta: PaystackMetadata
+  ) {
+    const slots = Math.floor(Number(meta.slots || 0))
+    const project = await CoInvestmentProject.findOrFail(meta.projectId)
+    const expectedAmount = Math.round(Number(project.pricePerSlot) * slots * 100) / 100
+
+    if (amountInNaira + 0.01 < expectedAmount) {
+      throw new Error('Paid amount is less than the cost of the selected co-ownership slots')
+    }
+
+    const result = await CoInvestmentsController.recordSlotInvestment({
+      projectId: project.id,
+      investorId: user.id,
+      slots,
+      paymentReference: reference || paystackResponse.reference,
+    })
+
+    const transaction = await Transaction.create({
+      userId: user.id,
+      transactionType: 'PROPERTY_PURCHASE',
+      amount: amountInNaira,
+      paymentId: payment?.id,
+      type: 'co_investment',
+      isVerified: true,
+      status: 'SUCCESS',
+      actualAmount: amountInNaira,
+      date: DateTime.now().toISO(),
+      currency: (project.currency as any) || 'NGN',
+      narration: `Co-investment (${slots} slots): ${project.title}`,
+      providerStatus: 'success',
+      provider: 'PAYSTACK',
+      reference: reference || paystackResponse.reference || 'COINV-' + nanoid(),
+      transactionTypeId: project.id,
+      providerResponse: JSON.stringify(paystackResponse),
+    })
+
+    return { transaction, ...result }
   }
 
   private async handleLoanRepaymentTransaction(
@@ -559,7 +857,7 @@ export default class TransactionsController {
     paystackResponse: any,
     meta: PaystackMetadata
   ) {
-    const loan = await Loan.query().where('id', meta.loanId).firstOrFail()
+    const loan = await Loan.query().where('id', meta.loanId).preload('repayments').firstOrFail()
 
     await Transaction.create({
       userId: user.id,
@@ -580,7 +878,42 @@ export default class TransactionsController {
       providerResponse: JSON.stringify(paystackResponse),
     })
 
-    // Create loan repayment record
+    const loanAmount = parseFloat(loan.loanAmount)
+    const durationInMonths = parseLoanDuration(loan.loanDuration)
+    const parsedMeta = loan.meta ? JSON.parse(loan.meta) : {}
+    const disbursementDate = parsedMeta.disbursement?.disbursedAt
+      ? DateTime.fromISO(parsedMeta.disbursement.disbursedAt)
+      : loan.createdAt
+
+    const priorPaid = loan.repayments
+      .filter((r) => r.repaymentStatus === 'SUCCESS')
+      .reduce((sum, r) => sum + Number(r.repaymentAmount), 0)
+
+    const priorOutstanding = calculateOutstandingBalance(
+      loanAmount,
+      priorPaid,
+      loan.interestRate,
+      durationInMonths,
+      disbursementDate
+    )
+
+    const loanDetails = calculateLoanDetails(loanAmount, loan.interestRate, durationInMonths)
+    const totalInterest = loanDetails.totalInterest
+    const totalPrincipal = loanAmount
+
+    // Proportional calculation for principal/interest/penalty breakdown
+    const penaltyPaid = Math.min(amountInNaira, priorOutstanding.penaltyAmount)
+    const amountTowardsLoan = Math.max(0, amountInNaira - penaltyPaid)
+    const interestPortion =
+      loanDetails.totalAmount > 0 ? totalInterest / loanDetails.totalAmount : 0
+    const principalPortion =
+      loanDetails.totalAmount > 0 ? totalPrincipal / loanDetails.totalAmount : 0
+
+    const newOutstandingBalance = Math.max(
+      0,
+      Math.round((priorOutstanding.totalOutstanding - amountInNaira) * 100) / 100
+    )
+
     const loanRepayment = await LoanRepayment.create({
       loanId: loan.id,
       userId: user.id,
@@ -590,43 +923,19 @@ export default class TransactionsController {
       paymentReference: reference,
       paymentProvider: 'PAYSTACK',
       repaymentStatus: 'SUCCESS',
-      outstandingBalance: 0, // Will be calculated
-      principalAmount: 0, // Will be calculated
-      interestAmount: 0, // Will be calculated
+      outstandingBalance: newOutstandingBalance,
+      principalAmount: Math.round(amountTowardsLoan * principalPortion * 100) / 100,
+      interestAmount: Math.round(amountTowardsLoan * interestPortion * 100) / 100,
+      penaltyAmount: Math.round(penaltyPaid * 100) / 100,
       repaymentDate: DateTime.now(),
     })
 
-    // Calculate principal and interest breakdown
-    const loanAmount = parseFloat(loan.loanAmount)
-    const loanDetails = calculateLoanDetails(
-      loanAmount,
-      loan.interestRate,
-      parseLoanDuration(loan.loanDuration)
-    )
-    const totalInterest = loanDetails.totalInterest
-    const totalPrincipal = loanAmount
-
-    // Simple proportional calculation for principal/interest breakdown
-    const interestPortion = totalInterest / loanDetails.totalAmount
-    const principalPortion = totalPrincipal / loanDetails.totalAmount
-
-    loanRepayment.interestAmount = amountInNaira * interestPortion
-    loanRepayment.principalAmount = amountInNaira * principalPortion
-
-    await loanRepayment.save()
-
-    // Check if loan is fully repaid
-    const allRepayments = await LoanRepayment.query()
-      .where('loanId', loan.id)
-      .where('repaymentStatus', 'SUCCESS')
-
-    const totalPaid = allRepayments.reduce((sum, repayment) => sum + repayment.repaymentAmount, 0)
-    const totalDue = loanDetails.totalAmount
-
-    if (totalPaid >= totalDue) {
+    if (newOutstandingBalance <= 0.5) {
       loan.loanStatus = 'completed'
       await loan.save()
     }
+
+    return loanRepayment
   }
 
   async refundTransaction({ auth, response, request, logger }: HttpContext) {

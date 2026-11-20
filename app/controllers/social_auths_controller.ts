@@ -1,10 +1,9 @@
-import { getGoogleUserProfile } from '#helpers/auth'
+import { getGoogleUserProfile, verifyGoogleIdToken } from '#helpers/auth'
 import { errorResponse } from '#helpers/error'
 import User from '#models/user'
 import AuthToken from '#services/token'
 import type { HttpContext } from '@adonisjs/core/http'
 import { v4 as uuidv4 } from 'uuid'
-import jwt from 'jsonwebtoken'
 
 export default class SocialAuthController {
   async googleCallback({ response, request }: HttpContext) {
@@ -14,16 +13,12 @@ export default class SocialAuthController {
       let profile: any = {}
 
       if (credential) {
-        console.log('Decoding credential JWT')
-        const data = jwt.decode(credential)
-        console.log('Decoded credential data:', data)
+        const data = await verifyGoogleIdToken(credential)
         profile = data
       }
 
       if (accessToken) {
-        console.log('Fetching profile with access token')
         const data = await getGoogleUserProfile(accessToken)
-        console.log('Profile data from API:', data)
         profile = data
       }
 
@@ -72,15 +67,14 @@ export default class SocialAuthController {
       }
 
       if (!isNew && user.hasCompletedRegistration && !token) {
-        console.log('Token generation failed')
-        return response.badRequest(errorResponse)
+        return response.badRequest(errorResponse('Failed to generate authentication token'))
       }
 
       const responseData = {
         success: true,
         message: 'User authenticated successfully',
         data: {
-          isNew,
+          isNew: isNew || !user.hasCompletedRegistration,
           user,
           token: token || null,
         },

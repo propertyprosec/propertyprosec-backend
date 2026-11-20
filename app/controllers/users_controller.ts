@@ -1,5 +1,7 @@
 import { getErrorObject } from '#helpers/error'
 import User from '#models/user'
+import Otp from '#models/otp'
+import UserService from '#services/user'
 import FilesService from '#services/files'
 import ProfileFile from '#models/profile_file'
 import { updateProfileValidator } from '#validators/user_profile'
@@ -9,6 +11,7 @@ import { FILE_CATEGORY_ENUM } from '#interfaces/file'
 import db from '@adonisjs/lucid/services/db'
 import PropertyPurchase from '#models/property_purchase'
 import InspectionDetail from '#models/inspection_detail'
+import { DateTime } from 'luxon'
 
 export default class UsersController {
   async me({ auth, response, logger }: HttpContext) {
@@ -47,12 +50,31 @@ export default class UsersController {
     }
   }
 
+  async requestChangeOtp({ auth, response, logger }: HttpContext) {
+    try {
+      await auth.authenticate()
+      const user = auth.user!
+
+      await UserService.verifyEmail(user)
+
+      return response.ok({
+        success: true,
+        message: 'Verification OTP sent to your registered email.',
+      })
+    } catch (error) {
+      logger.error(error)
+      return response.badRequest(getErrorObject(error))
+    }
+  }
+
   async updateProfile({ auth, request, response, logger }: HttpContext) {
     try {
       await auth.authenticate()
       const user = auth.user!
 
-      const payload = await request.validateUsing(updateProfileValidator)
+      const payload = await request.validateUsing(updateProfileValidator, {
+        meta: { userId: user.id },
+      })
 
       if (payload.password && payload.oldPassword) {
         await this.verifyAndUpdatePassword(user, payload.oldPassword, payload.password)
@@ -86,9 +108,65 @@ export default class UsersController {
   }
 
   private async updateUserInfo(user: User, payload: any) {
-    const updatableFields = {
+    const incomingPhone =
+      typeof payload.phoneNumber === 'string' ? payload.phoneNumber.trim() : payload.phoneNumber
+    const incomingBankName =
+      typeof payload.bankName === 'string' ? payload.bankName.trim() : payload.bankName
+    const incomingBankNumber =
+      typeof payload.bankAccountNumber === 'string'
+        ? payload.bankAccountNumber.trim()
+        : payload.bankAccountNumber
+    const incomingBankAccountName =
+      typeof payload.bankAccountName === 'string'
+        ? payload.bankAccountName.trim()
+        : payload.bankAccountName
+
+    const isPhoneChanging =
+      incomingPhone !== undefined &&
+      incomingPhone !== null &&
+      incomingPhone !== '' &&
+      incomingPhone !== (user.phoneNumber || '')
+
+    const isBankChanging =
+      (incomingBankNumber !== undefined &&
+        incomingBankNumber !== null &&
+        incomingBankNumber !== '' &&
+        incomingBankNumber !== (user.bankAccountNumber || '')) ||
+      (incomingBankName !== undefined &&
+        incomingBankName !== null &&
+        incomingBankName !== '' &&
+        incomingBankName !== (user.bankName || ''))
+
+    if (isPhoneChanging && user.phoneNumber) {
+      const lastPhoneUpdate = user.phoneUpdatedAt || user.createdAt
+      if (DateTime.now().diff(lastPhoneUpdate, 'days').days < 365) {
+        throw new Error('Phone number can only be changed after 1 year from your last update.')
+      }
+    }
+
+    if (isBankChanging && user.bankAccountNumber) {
+      const lastBankUpdate = user.bankUpdatedAt || user.createdAt
+      if (DateTime.now().diff(lastBankUpdate, 'days').days < 365) {
+        throw new Error(
+          'Bank account details can only be changed after 1 year from your last update.'
+        )
+      }
+    }
+
+    if ((isPhoneChanging && user.phoneNumber) || (isBankChanging && user.bankAccountNumber)) {
+      const storedOtp = await Otp.findBy('userId', user.id)
+      const providedOtp = payload.changeOtp ? String(payload.changeOtp).trim() : ''
+      if (!storedOtp || !providedOtp || storedOtp.code !== providedOtp || storedOtp.expiresAt <= DateTime.now()) {
+        throw new Error(
+          'A valid OTP sent to your registered email is required to change your phone number or bank details.'
+        )
+      }
+      await storedOtp.delete()
+    }
+
+    const rawFields: Record<string, any> = {
       fullName: payload.fullName,
-      phoneNumber: payload.phoneNumber,
+      phoneNumber: incomingPhone || undefined,
       businessName: payload.businessName,
       businessRegNo: payload.businessRegNo,
       businessAddress: payload.businessAddress,
@@ -99,22 +177,40 @@ export default class UsersController {
       stateOfOrigin: payload.stateOfOrigin,
       nin: payload.nin,
       bvn: payload.bvn,
-      nextOfKinName: payload.nextOfKin,
+      nextOfKinName: payload.nextOfKinName ?? payload.nextOfKin,
       religion: payload.religion,
       monthlySalary: payload.monthlySalary,
-      bankName: payload.bankName,
-      bankAccountNumber: payload.bankAccountNumber,
-      bankAccountName: payload.bankAccountName,
-      meta: payload.meta ?? null,
+      bankName: incomingBankName || undefined,
+      bankAccountNumber: incomingBankNumber || undefined,
+      bankAccountName: incomingBankAccountName || undefined,
+      meta: payload.meta,
     }
 
-    return await user.merge(updatableFields).save()
+    const updatableFields = Object.fromEntries(
+      Object.entries(rawFields).filter(([_, value]) => value !== undefined)
+    )
+
+    if (isPhoneChanging) {
+      updatableFields.phoneUpdatedAt = DateTime.now()
+    }
+    if (isBankChanging || (!user.bankAccountNumber && incomingBankNumber)) {
+      updatableFields.bankUpdatedAt = DateTime.now()
+    }
+
+    user.merge(updatableFields)
+
+    if (user.fullName && user.phoneNumber && (user.homeAddress || user.businessAddress)) {
+      user.hasCompletedProfile = true
+    }
+
+    return await user.save()
   }
 
   private async handleFileUploads(payload: any, userId: string) {
     const fileCategories = {
       approvalAgreement: FILE_CATEGORY_ENUM.APPROVAL_AGREEMENT,
       identificationCard: FILE_CATEGORY_ENUM.ID_CARD,
+      idCard: FILE_CATEGORY_ENUM.ID_CARD,
       powerOfAttorney: FILE_CATEGORY_ENUM.POWER_OF_ATTORNEY,
       profileImage: FILE_CATEGORY_ENUM.PROFILE_IMAGE,
       passport: FILE_CATEGORY_ENUM.PASSPORT,
@@ -136,14 +232,23 @@ export default class UsersController {
           throw new Error(`Failed to upload ${category} files`)
         }
 
-        const uploadedFiles = results.map(({ filename, url, metaData }) => ({
-          fileName: filename,
-          fileUrl: url,
-          fileType: metaData.type,
-          userId,
-          fileCategory: category,
-          meta: JSON.stringify(metaData),
-        }))
+        const uploadedFiles = results.map(({ filename, url, metaData }) => {
+          const mimeType = String(metaData?.type || '').toLowerCase()
+          const normalizedFileType = mimeType.startsWith('image')
+            ? 'image'
+            : mimeType.startsWith('video')
+              ? 'video'
+              : 'other'
+
+          return {
+            fileName: filename,
+            fileUrl: url,
+            fileType: normalizedFileType,
+            userId,
+            fileCategory: category,
+            meta: JSON.stringify(metaData),
+          }
+        })
 
         await Promise.all(
           uploadedFiles.map((fileInfo) => FilesService.createProfileFile(fileInfo as ProfileFile))
@@ -158,6 +263,15 @@ export default class UsersController {
       const user = auth.user!
 
       const { id } = params
+      const file = await ProfileFile.findOrFail(id)
+
+      if (file.userId !== user.id && user.role !== 'admin') {
+        return response.forbidden({
+          success: false,
+          message: 'You are not authorized to delete this file',
+        })
+      }
+
       await FilesService.deleteProfileFile(id)
       await user.load('profileFiles')
 
@@ -226,12 +340,22 @@ export default class UsersController {
     }
   }
 
-  public async showAUser({ response, params }: HttpContext) {
+  public async showAUser({ auth, response, params }: HttpContext) {
     try {
+      await auth.authenticate()
+      const requester = auth.user!
+
       if (!params.id) {
         return response.badRequest({
           success: false,
           message: 'User ID is required',
+        })
+      }
+
+      if (requester.role !== 'admin' && requester.id !== params.id) {
+        return response.forbidden({
+          success: false,
+          message: 'You are not authorized to view this user profile',
         })
       }
 
@@ -259,7 +383,9 @@ export default class UsersController {
       const { userId } = params
       const user = await User.findOrFail(userId)
 
-      const payload = await request.validateUsing(updateProfileValidator)
+      const payload = await request.validateUsing(updateProfileValidator, {
+        meta: { userId: user.id },
+      })
 
       // Update user fields
       if (payload.fullName) user.fullName = payload.fullName

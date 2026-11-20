@@ -86,20 +86,19 @@ export default class InspectionDetailsController {
         })
       }
 
-      const inspections = await query.paginate(page, limit)
-
-      const formattedInspections = inspections.toJSON()
-
       let baseStatsQuery = InspectionDetail.query()
 
       if (!isAdmin) {
         baseStatsQuery = baseStatsQuery.where('userId', auth.user!.id)
       }
 
-      const [totalResult, completedResult] = await Promise.all([
+      const [inspections, totalResult, completedResult] = await Promise.all([
+        query.paginate(page, limit),
         baseStatsQuery.clone().count('*').first(),
         baseStatsQuery.clone().where('inspectionStatus', 'COMPLETED').count('*').first(),
       ])
+
+      const formattedInspections = inspections.toJSON()
 
       const statistics = {
         totalInspections: Number(totalResult?.$extras.count) || 0,
@@ -243,6 +242,7 @@ export default class InspectionDetailsController {
 
       const inspection = await InspectionDetail.findOrFail(id)
 
+      inspection.approvalStatus = payload.approvalStatus as 'approved' | 'rejected'
       if (payload.approvalStatus === 'approved') {
         inspection.inspectionStatus = 'COMPLETED'
       } else {
@@ -319,12 +319,20 @@ export default class InspectionDetailsController {
         vine.compile(
           vine.object({
             inspectionStatus: vine.string().in(['PENDING', 'COMPLETED']),
+            inspectionReport: vine.string().optional(),
+            inspectionDate: vine.string().optional(),
           })
         )
       )
 
       const inspection = await InspectionDetail.findOrFail(id)
       inspection.inspectionStatus = payload.inspectionStatus as 'PENDING' | 'COMPLETED'
+      if (payload.inspectionReport !== undefined) {
+        inspection.inspectionReport = payload.inspectionReport
+      }
+      if (payload.inspectionDate !== undefined) {
+        inspection.inspectionDate = payload.inspectionDate
+      }
       await inspection.save()
 
       // Send email notification if inspection is completed and has a report

@@ -4,6 +4,9 @@ import type { BelongsTo, HasMany } from '@adonisjs/lucid/types/relations'
 import User from './user.js'
 import Category from './category.js'
 import SubCategory from './subcategory.js'
+import State from './state.js'
+import City from './city.js'
+import Country from './country.js'
 import type { IProductAvailability, IProductCondition, IProductStatus } from '#interfaces/product'
 import ProductFile from './product_file.js'
 import { v4 as uuidv4 } from 'uuid'
@@ -22,16 +25,19 @@ export default class Product extends BaseModel {
   declare price: number
 
   @column()
+  declare currency?: string
+
+  @column()
   declare condition: IProductCondition
 
   @column()
   declare status: IProductStatus
 
   @column()
-  declare brand?: string
+  declare brand?: string | null
 
   @column()
-  declare model?: string
+  declare model?: string | null
 
   @column()
   declare specifications?: string | null
@@ -46,7 +52,7 @@ export default class Product extends BaseModel {
   declare cityId: string
 
   @column()
-  declare address: string
+  declare address?: string | null
 
   @column()
   declare userId: string
@@ -55,7 +61,7 @@ export default class Product extends BaseModel {
   declare categoryId: string
 
   @column()
-  declare subcategoryId: string
+  declare subcategoryId?: string | null
 
   @column()
   declare negotiable: boolean
@@ -70,7 +76,13 @@ export default class Product extends BaseModel {
   declare views: number
 
   @column()
-  declare affiliateId?: string
+  declare affiliateId?: string | null
+
+  @column()
+  declare defaultImageUrl?: string | null
+
+  @column()
+  declare meta?: string | null
 
   @column.dateTime({ autoCreate: true })
   declare createdAt: DateTime
@@ -84,14 +96,27 @@ export default class Product extends BaseModel {
   @belongsTo(() => Category)
   declare category: BelongsTo<typeof Category>
 
-  @belongsTo(() => SubCategory)
+  @belongsTo(() => SubCategory, {
+    foreignKey: 'subcategoryId',
+  })
   declare subcategory: BelongsTo<typeof SubCategory>
+
+  @belongsTo(() => State)
+  declare state: BelongsTo<typeof State>
+
+  @belongsTo(() => City)
+  declare city: BelongsTo<typeof City>
+
+  @belongsTo(() => Country)
+  declare country: BelongsTo<typeof Country>
 
   @hasMany(() => ProductFile)
   declare files: HasMany<typeof ProductFile>
 
   @beforeCreate()
   static generateUUID(model: Product) {
-    model.id = uuidv4()
+    if (!model.id) {
+      model.id = uuidv4()
+    }
   }
 }

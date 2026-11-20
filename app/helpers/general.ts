@@ -1,4 +1,5 @@
 import env from '#start/env'
+import { AFFILIATE_COMMISSION_RATES } from '#constants/general'
 import encryption from '@adonisjs/core/services/encryption'
 import { stringify } from 'querystring'
 
@@ -16,6 +17,24 @@ export const generateAuthUrl = (payload: any, key: string, url?: string) => {
   return `${url}?${params}`
 }
 
-export const propertyCommission = (price: number, commission: number = 20): number => {
-  return (price * commission) / 100
+export const getAffiliateCommissionRate = (
+  categoryId?: string | null,
+  categoryName?: string | null
+): number => {
+  void categoryId
+  void categoryName
+  return AFFILIATE_COMMISSION_RATES.SALE
 }
+
+export const propertyCommission = (
+  price: number,
+  categoryId?: string | null,
+  categoryName?: string | null
+): number => {
+  const rate = getAffiliateCommissionRate(categoryId, categoryName)
+  return Number(price || 0) * rate
+}
+
+export const productCommission = (price: number): number =>
+  Number(price || 0) * AFFILIATE_COMMISSION_RATES.PRODUCT
+

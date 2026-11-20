@@ -42,7 +42,7 @@ export const bankInfoValidator = vine.compile(
     bankStatement: vine.array(
       vine.file({
         size: '5mb',
-        extnames: [...ACCEPTED_IMAGE_TYPES],
+        extnames: [...ACCEPTED_IMAGE_TYPES, 'pdf'],
       })
     ),
   })

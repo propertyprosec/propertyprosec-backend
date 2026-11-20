@@ -60,15 +60,36 @@ export default class LoansController {
     }
   }
 
+  private async getActiveLoanRequest(userId: string) {
+    return await LoanRequest.query()
+      .where('userId', userId)
+      .where('status', 'ongoing')
+      .orderBy('createdAt', 'desc')
+      .first()
+  }
+
   private async handlePersonalInfo({ request, response, user }: HandleStepParams) {
+    const existingActiveLoan = await Loan.query()
+      .where('userId', user.id)
+      .whereIn('loanStatus', ['pending', 'approved', 'disbursed', 'overdue'])
+      .first()
+
+    if (existingActiveLoan) {
+      return response.badRequest(
+        errorResponse(
+          'You already have an active or pending loan application. Please complete or resolve your current loan before applying for a new one.'
+        )
+      )
+    }
+
     const payload = await request.validateUsing(personalInfoValidator)
 
     // Update user with personal information
     await user
       .merge({
         fullName: payload.fullName,
-        email: payload.email,
-        phoneNumber: payload.phoneNumber,
+        // email can never be changed; phone only set when not yet set
+        ...(user.phoneNumber ? {} : { phoneNumber: payload.phoneNumber, phoneUpdatedAt: DateTime.now() }),
         stateOfOrigin: payload.stateOfOrigin,
         nationality: payload.nationality,
         homeAddress: payload.homeAddress,
@@ -81,8 +102,6 @@ export default class LoansController {
       .where('userId', user.id)
       .orderBy('createdAt', 'desc')
       .first()
-
-    console.log('ongoingLoanRequest', ongoingLoanRequest?.toJSON())
 
     let loanRequest
 
@@ -103,6 +122,15 @@ export default class LoansController {
           duration: payload.duration,
         })
         .save()
+
+      if (payload.personalImages && payload.personalImages.length > 0) {
+        await LoanFile.query()
+          .where('loanId', loanRequest.id)
+          .where('fileType', 'personal_photo')
+          .delete()
+        const uploadFiles = await FilesService.uploadFiles(payload.personalImages)
+        await this.saveLoanFiles(loanRequest.id, uploadFiles, 'personal_photo', user.id)
+      }
     }
 
     return response.created({
@@ -116,7 +144,7 @@ export default class LoansController {
     const payload = await request.validateUsing(bankInfoValidator)
     const bankStatement = await FilesService.uploadFiles(payload.bankStatement)
 
-    const loanRequest = await LoanRequest.findBy('userId', user.id)
+    const loanRequest = await this.getActiveLoanRequest(user.id)
     if (!loanRequest) {
       return response.notFound(errorResponse('Loan request not found'))
     }
@@ -157,7 +185,7 @@ export default class LoansController {
 
   private async handleOfficeInfo({ request, response, user }: HandleStepParams) {
     const payload = await request.validateUsing(officeInfoValidator)
-    const loanRequest = await LoanRequest.findBy('userId', user.id)
+    const loanRequest = await this.getActiveLoanRequest(user.id)
     if (!loanRequest) {
       return response.notFound(errorResponse('Loan request not found'))
     }
@@ -187,7 +215,7 @@ export default class LoansController {
     const payload = await request.validateUsing(loanDetailsValidator)
     const uploadFiles = await FilesService.uploadFiles(payload.files)
 
-    const loanRequest = await LoanRequest.findBy('userId', user.id)
+    const loanRequest = await this.getActiveLoanRequest(user.id)
     if (!loanRequest) {
       return response.notFound(errorResponse('Loan request not found'))
     }
@@ -205,12 +233,13 @@ export default class LoansController {
     return response.ok({
       status: 'success',
       message: 'Loan details saved successfully',
+      data: loanRequest,
     })
   }
 
   private async handleLandlordInfo({ request, response, user }: HandleStepParams) {
     const payload = await request.validateUsing(landlordInfoValidator)
-    const loanRequest = await LoanRequest.findBy('userId', user.id)
+    const loanRequest = await this.getActiveLoanRequest(user.id)
     if (!loanRequest) {
       return response.notFound(errorResponse('Loan request not found'))
     }
@@ -238,12 +267,10 @@ export default class LoansController {
 
   private async handleGuarantorInfo({ request, response, user }: HandleStepParams) {
     const payload = await request.validateUsing(guarantorInfoValidator)
-    const loanRequest = await LoanRequest.findBy('userId', user.id)
+    const loanRequest = await this.getActiveLoanRequest(user.id)
     if (!loanRequest) {
       return response.notFound(errorResponse('Loan request not found'))
     }
-
-    console.log('loanRequest', loanRequest.toJSON())
 
     const guarantor = await Guarantor.updateOrCreate(
       { userId: user.id, contextId: loanRequest.id },
@@ -267,9 +294,8 @@ export default class LoansController {
       loanStatus: 'pending',
       reasonForFunds: loanRequest.reasonForLoanRequest || '',
       hasCompletedForm: true,
+      meta: JSON.stringify({ loanRequestId: loanRequest.id }),
     })
-
-    console.log('new loan file', loan?.toJSON())
 
     await loanRequest.merge({ status: 'completed' }).save()
 
@@ -277,6 +303,7 @@ export default class LoansController {
       status: 'success',
       message: 'Guarantor information saved successfully',
       data: guarantor,
+      loan,
     })
   }
 
@@ -310,7 +337,7 @@ export default class LoansController {
       await bouncer.with('UserPolicy').authorize('isAdmin')
       const { page = 1, limit = 10, search } = request.qs()
 
-      let query = Loan.query().preload('user').orderBy('created_at', 'desc')
+      let query = Loan.query().preload('user').preload('repayments').orderBy('created_at', 'desc')
 
       if (search) {
         query = query.whereHas('user', (userQuery) => {
@@ -323,15 +350,27 @@ export default class LoansController {
         })
       }
 
-      const loans = await query.paginate(page, limit)
-
-      let baseStatsQuery = Loan.query()
-
-      const [totalLoans, activeLoans, completedLoans] = await Promise.all([
-        baseStatsQuery.clone().count('* as total'),
-        baseStatsQuery.clone().where('loanStatus', 'approved').count('* as total'),
-        baseStatsQuery.clone().where('loanStatus', 'disbursed').count('* as total'),
+      const [loans, statusGroupRows] = await Promise.all([
+        query.paginate(page, limit),
+        db
+          .from('loans')
+          .select('loan_status')
+          .count('* as total')
+          .groupBy('loan_status'),
       ])
+
+      const countByStatus: Record<string, number> = {}
+      let totalCount = 0
+      for (const row of statusGroupRows) {
+        const statusKey = String(row.loan_status || '').toLowerCase()
+        const c = Number(row.total || 0)
+        countByStatus[statusKey] = c
+        totalCount += c
+      }
+
+      const approvedCount = countByStatus.approved || 0
+      const disbursedCount = countByStatus.disbursed || 0
+      const overdueCount = countByStatus.overdue || 0
 
       return response.ok({
         success: true,
@@ -339,9 +378,14 @@ export default class LoansController {
         data: {
           ...loans.toJSON(),
           statistics: {
-            totalLoans: totalLoans[0]?.$extras?.total || 0,
-            activeLoans: activeLoans[0]?.$extras?.total || 0,
-            completedLoans: completedLoans[0]?.$extras?.total || 0,
+            totalLoans: totalCount,
+            pendingLoans: countByStatus.pending || 0,
+            approvedLoans: approvedCount,
+            disbursedLoans: disbursedCount,
+            overdueLoans: overdueCount,
+            activeLoans: approvedCount + disbursedCount + overdueCount,
+            completedLoans: countByStatus.completed || 0,
+            rejectedLoans: countByStatus.rejected || 0,
           },
         },
       })
@@ -355,79 +399,55 @@ export default class LoansController {
       await auth.authenticate()
       await bouncer.with('UserPolicy').authorize('isAdmin')
 
-      const loanStats = await db
-        .from('loans')
-        .select(
-          db.raw('COUNT(*) as totalLoans'),
-          db.raw('COALESCE(SUM(CAST(loan_amount AS INTEGER)), 0) as totalAmount')
-        )
-        .first()
+      const [loanStats, repaidLoanDetails, statusCounts] = await Promise.all([
+        db
+          .from('loans')
+          .select(
+            db.raw('COUNT(*) as totalloans'),
+            db.raw('COALESCE(SUM(CAST(loan_amount AS NUMERIC)), 0) as totalamount'),
+            db.raw(
+              "COALESCE(SUM(CASE WHEN loan_status = 'approved' THEN CAST(loan_amount AS NUMERIC) ELSE 0 END), 0) as approvedamount"
+            ),
+            db.raw(
+              "COALESCE(SUM(CASE WHEN loan_status IN ('disbursed', 'overdue', 'completed') THEN CAST(loan_amount AS NUMERIC) ELSE 0 END), 0) as disbursedamount"
+            )
+          )
+          .first(),
+        db
+          .query()
+          .from('loan_repayments')
+          .where('repayment_status', 'SUCCESS')
+          .select(
+            db.raw('COUNT(*) as totalrepayments'),
+            db.raw('COALESCE(SUM(CAST(repayment_amount AS NUMERIC)), 0) as totalrepaidamount'),
+            db.raw('COALESCE(SUM(CAST(principal_amount AS NUMERIC)), 0) as totalprincipalrepaid'),
+            db.raw('COALESCE(SUM(CAST(interest_amount AS NUMERIC)), 0) as totalinterestrepaid'),
+            db.raw('COALESCE(AVG(CAST(repayment_amount AS NUMERIC)), 0) as averagerepaymentamount')
+          )
+          .first(),
+        db
+          .from('loans')
+          .select('loan_status')
+          .count('* as count')
+          .select(db.raw('COALESCE(SUM(CAST(loan_amount AS NUMERIC)), 0) as "totalAmount"'))
+          .groupBy('loan_status'),
+      ])
 
-      const approvedLoans = await db
-        .query()
-        .from('loans')
-        .where('loan_status', 'approved')
-        .select(db.raw('SUM(CAST(loan_amount AS INTEGER)) as amount'))
-        .first()
-
-      const allDisbursedLoans = await db
-        .query()
-        .from('loans')
-        .where('loan_status', 'disbursed')
-        .select('id', 'loan_amount', 'loan_status')
-
-      console.log('All disbursed loans:', allDisbursedLoans)
-
-      const disbursedLoans = await db
-        .query()
-        .from('loans')
-        .where('loan_status', 'disbursed')
-        .select(db.raw('COALESCE(SUM(CAST(loan_amount AS INTEGER)), 0) as amount'))
-        .first()
-
-      const totalRepaid = await db
-        .query()
-        .from('loan_repayments')
-        .where('repayment_status', 'SUCCESS')
-        .select(db.raw('SUM(CAST(repayment_amount AS INTEGER)) as amount'))
-        .first()
-
-      const repaidLoanDetails = await db
-        .query()
-        .from('loan_repayments')
-        .where('repayment_status', 'SUCCESS')
-        .select(
-          db.raw('COUNT(*) as totalRepayments'),
-          db.raw('SUM(CAST(repayment_amount AS INTEGER)) as totalRepaidAmount'),
-          db.raw('SUM(CAST(principal_amount AS INTEGER)) as totalPrincipalRepaid'),
-          db.raw('SUM(CAST(interest_amount AS INTEGER)) as totalInterestRepaid'),
-          db.raw('AVG(CAST(repayment_amount AS INTEGER)) as averageRepaymentAmount')
-        )
-        .first()
-
-      const statusCounts = await db
-        .from('loans')
-        .select('loan_status')
-        .count('* as count')
-        .select(db.raw('SUM(CAST(loan_amount AS INTEGER)) as totalAmount'))
-        .groupBy('loan_status')
-
-      console.log({ totalRepaid: totalRepaid.amount || 0 })
-      console.log({ repaidLoanDetails })
+      const totalRepaidAmount = Number(repaidLoanDetails?.totalrepaidamount || 0)
 
       return response.ok({
         success: true,
         message: 'Loan stats fetched successfully',
         data: {
-          totalLoans: loanStats.totalLoans,
-          totalAmount: loanStats.totalAmount,
+          totalLoans: Number(loanStats?.totalloans || 0),
+          totalAmount: Number(loanStats?.totalamount || 0),
           statusCounts,
-          approvedLoans: approvedLoans.amount || 0,
-          disbursedLoans: disbursedLoans.amount || 0,
-          totalRepaid: totalRepaid.amount || 0,
+          approvedLoans: Number(loanStats?.approvedamount || 0),
+          disbursedLoans: Number(loanStats?.disbursedamount || 0),
+          totalRepaid: totalRepaidAmount,
           repaidLoan: {
             totalRepayments: Number(repaidLoanDetails?.totalrepayments || 0),
-            totalRepaidAmount: Number(repaidLoanDetails?.totalrepaidamount || 0),
+            totalRepaidAmount,
             totalPrincipalRepaid: Number(repaidLoanDetails?.totalprincipalrepaid || 0),
             totalInterestRepaid: Number(repaidLoanDetails?.totalinterestrepaid || 0),
             averageRepaymentAmount: Number(repaidLoanDetails?.averagerepaymentamount || 0),
@@ -525,9 +545,11 @@ export default class LoansController {
       }
 
       loan.loanStatus = 'rejected'
-      if (reason) {
-        loan.meta = JSON.stringify({ rejectionReason: reason })
-      }
+      const existingMeta = loan.meta ? JSON.parse(loan.meta) : {}
+      loan.meta = JSON.stringify({
+        ...existingMeta,
+        ...(reason ? { rejectionReason: reason } : {}),
+      })
       await loan.save()
 
       // Send email notification to the loan applicant
@@ -612,14 +634,30 @@ export default class LoansController {
       }
 
       // Find the loan request to get the context ID for related data
-      const loanRequest = await LoanRequest.query()
-        .where('userId', loan.userId)
-        .where('status', 'completed')
-        .preload('files')
-        .orderBy('createdAt', 'desc')
-        .first()
+      let parsedMeta: Record<string, any> = {}
+      if (loan.meta) {
+        try {
+          parsedMeta = JSON.parse(loan.meta)
+        } catch {}
+      }
 
-      let relatedData = {}
+      let loanRequest = null
+      if (parsedMeta.loanRequestId) {
+        loanRequest = await LoanRequest.query()
+          .where('id', parsedMeta.loanRequestId)
+          .preload('files')
+          .first()
+      }
+      if (!loanRequest) {
+        loanRequest = await LoanRequest.query()
+          .where('userId', loan.userId)
+          .where('status', 'completed')
+          .preload('files')
+          .orderBy('createdAt', 'desc')
+          .first()
+      }
+
+      let relatedData: Record<string, any> = {}
       if (loanRequest) {
         // Fetch all related data using the loan request ID as context
         const [bank, employment, guarantor, landlord] = await Promise.all([
@@ -632,12 +670,17 @@ export default class LoansController {
           Landlord.query().where('contextId', loanRequest.id).where('contextType', 'loan').first(),
         ])
 
+        const serializedRequest = loanRequest.serialize()
         relatedData = {
-          loanRequest: loanRequest.serialize(),
+          loanRequest: serializedRequest,
           bank: bank ? bank.serialize() : null,
           employment: employment ? employment.serialize() : null,
           guarantor: guarantor ? guarantor.serialize() : null,
           landlord: landlord ? landlord.serialize() : null,
+          files:
+            loan.files && loan.files.length > 0
+              ? loan.toJSON().files
+              : serializedRequest.files || [],
         }
       }
 
@@ -680,45 +723,61 @@ export default class LoansController {
           ])
         })
         .preload('files')
+        .preload('repayments')
         .orderBy('createdAt', 'desc')
         .paginate(page, limit)
 
-      // Calculate loan statistics for the user
-      const loanStats = await db
-        .from('loans')
-        .where('user_id', user.id)
-        .select(
-          db.raw('COUNT(*) as totalLoans'),
-          db.raw('COALESCE(SUM(CAST(loan_amount AS INTEGER)), 0) as totalAmount'),
-          db.raw(
-            "COALESCE(SUM(CASE WHEN loan_status = 'approved' THEN CAST(loan_amount AS INTEGER) ELSE 0 END), 0) as approvedAmount"
-          ),
-          db.raw(
-            "COALESCE(SUM(CASE WHEN loan_status = 'disbursed' THEN CAST(loan_amount AS INTEGER) ELSE 0 END), 0) as disbursedAmount"
-          ),
-          db.raw(
-            "COALESCE(SUM(CASE WHEN loan_status = 'pending' THEN CAST(loan_amount AS INTEGER) ELSE 0 END), 0) as pendingAmount"
-          ),
-          db.raw(
-            "COALESCE(SUM(CASE WHEN loan_status = 'rejected' THEN CAST(loan_amount AS INTEGER) ELSE 0 END), 0) as rejectedAmount"
+      // Calculate loan and repayment statistics for the user in parallel
+      const [loanStats, userRepaidLoanDetails, activeLoanRepaid] = await Promise.all([
+        db
+          .from('loans')
+          .where('user_id', user.id)
+          .select(
+            db.raw('COUNT(*) as totalloans'),
+            db.raw('COALESCE(SUM(CAST(loan_amount AS NUMERIC)), 0) as totalamount'),
+            db.raw(
+              "COALESCE(SUM(CASE WHEN loan_status = 'approved' THEN CAST(loan_amount AS NUMERIC) ELSE 0 END), 0) as approvedamount"
+            ),
+            db.raw(
+              "COALESCE(SUM(CASE WHEN loan_status = 'disbursed' THEN CAST(loan_amount AS NUMERIC) ELSE 0 END), 0) as disbursedamount"
+            ),
+            db.raw(
+              "COALESCE(SUM(CASE WHEN loan_status = 'overdue' THEN CAST(loan_amount AS NUMERIC) ELSE 0 END), 0) as overdueamount"
+            ),
+            db.raw(
+              "COALESCE(SUM(CASE WHEN loan_status = 'completed' THEN CAST(loan_amount AS NUMERIC) ELSE 0 END), 0) as completedamount"
+            ),
+            db.raw(
+              "COALESCE(SUM(CASE WHEN loan_status = 'pending' THEN CAST(loan_amount AS NUMERIC) ELSE 0 END), 0) as pendingamount"
+            ),
+            db.raw(
+              "COALESCE(SUM(CASE WHEN loan_status = 'rejected' THEN CAST(loan_amount AS NUMERIC) ELSE 0 END), 0) as rejectedamount"
+            )
           )
-        )
-        .first()
-
-      // Calculate repayment statistics for the user
-      const userRepaidLoanDetails = await db
-        .query()
-        .from('loan_repayments')
-        .where('user_id', user.id)
-        .where('repayment_status', 'SUCCESS')
-        .select(
-          db.raw('COUNT(*) as totalRepayments'),
-          db.raw('SUM(CAST(repayment_amount AS INTEGER)) as totalRepaidAmount'),
-          db.raw('SUM(CAST(principal_amount AS INTEGER)) as totalPrincipalRepaid'),
-          db.raw('SUM(CAST(interest_amount AS INTEGER)) as totalInterestRepaid'),
-          db.raw('AVG(CAST(repayment_amount AS INTEGER)) as averageRepaymentAmount')
-        )
-        .first()
+          .first(),
+        db
+          .query()
+          .from('loan_repayments')
+          .where('user_id', user.id)
+          .where('repayment_status', 'SUCCESS')
+          .select(
+            db.raw('COUNT(*) as totalrepayments'),
+            db.raw('COALESCE(SUM(CAST(repayment_amount AS NUMERIC)), 0) as totalrepaidamount'),
+            db.raw('COALESCE(SUM(CAST(principal_amount AS NUMERIC)), 0) as totalprincipalrepaid'),
+            db.raw('COALESCE(SUM(CAST(interest_amount AS NUMERIC)), 0) as totalinterestrepaid'),
+            db.raw('COALESCE(AVG(CAST(repayment_amount AS NUMERIC)), 0) as averagerepaymentamount')
+          )
+          .first(),
+        db
+          .query()
+          .from('loan_repayments')
+          .join('loans', 'loans.id', 'loan_repayments.loan_id')
+          .where('loan_repayments.user_id', user.id)
+          .where('loan_repayments.repayment_status', 'SUCCESS')
+          .whereIn('loans.loan_status', ['disbursed', 'overdue'])
+          .select(db.raw('COALESCE(SUM(CAST(loan_repayments.repayment_amount AS NUMERIC)), 0) as amount'))
+          .first(),
+      ])
 
       return response.ok({
         success: true,
@@ -730,8 +789,11 @@ export default class LoansController {
             totalAmount: Number(loanStats?.totalamount || 0),
             approvedAmount: Number(loanStats?.approvedamount || 0),
             disbursedAmount: Number(loanStats?.disbursedamount || 0),
+            overdueAmount: Number(loanStats?.overdueamount || 0),
+            completedAmount: Number(loanStats?.completedamount || 0),
             pendingAmount: Number(loanStats?.pendingamount || 0),
             rejectedAmount: Number(loanStats?.rejectedamount || 0),
+            activeLoanRepaidAmount: Number(activeLoanRepaid?.amount || 0),
             repaidLoan: {
               totalRepayments: Number(userRepaidLoanDetails?.totalrepayments || 0),
               totalRepaidAmount: Number(userRepaidLoanDetails?.totalrepaidamount || 0),
@@ -868,10 +930,14 @@ export default class LoansController {
         })
       }
 
-      if (loan.loanStatus !== 'disbursed' && loan.loanStatus !== 'overdue') {
+      if (
+        loan.loanStatus !== 'disbursed' &&
+        loan.loanStatus !== 'overdue' &&
+        loan.loanStatus !== 'completed'
+      ) {
         return response.badRequest({
           success: false,
-          message: 'Only disbursed loans can be repaid',
+          message: 'Repayment details are only available for disbursed, overdue, or completed loans',
         })
       }
 
@@ -886,7 +952,7 @@ export default class LoansController {
 
       const totalPaid = loan.repayments
         .filter((repayment) => repayment.repaymentStatus === 'SUCCESS')
-        .reduce((sum, repayment) => sum + repayment.repaymentAmount, 0)
+        .reduce((sum, repayment) => sum + Number(repayment.repaymentAmount), 0)
 
       const outstandingDetails = calculateOutstandingBalance(
         loanAmount,
@@ -899,12 +965,17 @@ export default class LoansController {
       const loanDetails = calculateLoanDetails(loanAmount, interestRate, durationInMonths)
 
       const expectedEndDate = disbursementDate.plus({ months: durationInMonths })
-      const isOverdue = DateTime.now() > expectedEndDate && outstandingDetails.totalOutstanding > 0
+      const isOverdue =
+        loan.loanStatus !== 'completed' &&
+        DateTime.now() > expectedEndDate &&
+        outstandingDetails.totalOutstanding > 0
 
       if (isOverdue && loan.loanStatus !== 'overdue') {
         loan.loanStatus = 'overdue'
         await loan.save()
       }
+
+      const isCompleted = loan.loanStatus === 'completed'
 
       return response.ok({
         success: true,
@@ -922,15 +993,15 @@ export default class LoansController {
           repaymentDetails: {
             totalAmountDue: loanDetails.totalAmount,
             totalPaid,
-            outstandingPrincipal: outstandingDetails.outstandingPrincipal,
-            outstandingInterest: outstandingDetails.outstandingInterest,
-            penaltyAmount: outstandingDetails.penaltyAmount,
-            totalOutstanding: outstandingDetails.totalOutstanding,
+            outstandingPrincipal: isCompleted ? 0 : outstandingDetails.outstandingPrincipal,
+            outstandingInterest: isCompleted ? 0 : outstandingDetails.outstandingInterest,
+            penaltyAmount: isCompleted ? 0 : outstandingDetails.penaltyAmount,
+            totalOutstanding: isCompleted ? 0 : outstandingDetails.totalOutstanding,
             monthlyPayment: loanDetails.monthlyPayment,
           },
           repaymentHistory: loan.repayments.map((repayment) => ({
             id: repayment.id,
-            amount: repayment.repaymentAmount,
+            amount: Number(repayment.repaymentAmount),
             type: repayment.repaymentType,
             status: repayment.repaymentStatus,
             paymentMethod: repayment.paymentMethod,

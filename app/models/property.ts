@@ -9,6 +9,7 @@ import PropertyFile from './property_file.js'
 import type { IProductAvailability, IProductStatus } from '#interfaces/product'
 import InspectionDetail from './inspection_detail.js'
 import State from './state.js'
+import City from './city.js'
 
 export default class Property extends BaseModel {
   @column({ isPrimary: true })
@@ -94,6 +95,9 @@ export default class Property extends BaseModel {
 
   @belongsTo(() => State)
   declare state: BelongsTo<typeof State>
+
+  @belongsTo(() => City)
+  declare city: BelongsTo<typeof City>
 
   @hasMany(() => PropertyFile)
   declare files: HasMany<typeof PropertyFile>

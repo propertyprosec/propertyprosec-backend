@@ -6,6 +6,7 @@ import {
   loginUserValidator,
   registerUserValidator,
   resetPasswordValidator,
+  verifyOtpValidator,
 } from '#validators/auth'
 import type { HttpContext } from '@adonisjs/core/http'
 import redis from '@adonisjs/redis/services/main'
@@ -28,8 +29,8 @@ export default class AuthController {
     let createdUser: User | null = null
 
     try {
+      await auth.check()
       if (auth.user) {
-        await auth.authenticate()
         const isAdmin = auth.user?.role === 'admin'
         if (!isAdmin) {
           return response.badRequest(errorResponse('You are not authorized to perform this action'))
@@ -38,6 +39,8 @@ export default class AuthController {
           addedByAdmin: true,
           addedBy: auth.user?.id,
         }
+      } else if (payload.role === 'admin') {
+        return response.forbidden(errorResponse('Cannot self-register as an administrator'))
       }
       const userExists = await User.findBy('email', payload.email)
 
@@ -50,6 +53,7 @@ export default class AuthController {
         emailVerified: false,
         hasCompletedProfile: false,
         hasCompletedRegistration: true,
+        phoneUpdatedAt: payload.phoneNumber ? DateTime.now() : null,
         meta: JSON.stringify(meta),
       })
 
@@ -87,7 +91,7 @@ export default class AuthController {
         await createdUser.delete()
       }
 
-      if (error?.code === 'ETIMEDOUT') {
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'ETIMEDOUT') {
         return response.status(503).send(
           errorResponse('Unable to send verification email at the moment. Please try again shortly.')
         )
@@ -124,14 +128,15 @@ export default class AuthController {
   }
 
   async verifyOtp({ request, response }: HttpContext) {
-    const { email } = request.body()
-
     try {
+      const { email, otp } = await request.validateUsing(verifyOtpValidator)
+
       const user = await User.findByOrFail('email', email)
 
       const storedOtp = await Otp.findByOrFail('userId', user.id)
 
-      const isOtpValid = storedOtp.expiresAt > DateTime.now()
+      const isOtpValid =
+        storedOtp.code === otp.trim() && storedOtp.expiresAt > DateTime.now()
 
       if (!isOtpValid) {
         return response.badRequest(errorResponse('Invalid or expired OTP'))
@@ -144,7 +149,6 @@ export default class AuthController {
         message: 'OTP verified successfully',
       })
     } catch (error) {
-      console.log('error', error)
       return response.badRequest(
         getErrorObject(error, {
           controller: 'AuthController.verifyOtp',
@@ -207,15 +211,13 @@ export default class AuthController {
 
   async resetPassword({ request, response }: HttpContext) {
     try {
-      const { email, password } = await request.validateUsing(resetPasswordValidator)
+      const { email, password, token } = await request.validateUsing(resetPasswordValidator)
 
       const user = await User.findByOrFail('email', email)
 
       const otp = await Otp.findByOrFail('userId', user.id)
 
-      const isTokenValid = otp.expiresAt > DateTime.now()
-
-      console.log({ isTokenValid })
+      const isTokenValid = otp.code === token.trim() && otp.expiresAt > DateTime.now()
 
       if (!isTokenValid) {
         return response.badRequest(errorResponse('Invalid or expired token'))
@@ -223,6 +225,7 @@ export default class AuthController {
 
       user.password = password
       await user.save()
+      await otp.delete()
 
       response.ok({
         success: true,
@@ -243,8 +246,13 @@ export default class AuthController {
 
       const user = await User.findByOrFail('email', email)
 
+      if (user.hasCompletedRegistration) {
+        return response.badRequest(errorResponse('Registration has already been completed'))
+      }
+
       user.role = role
       user.phoneNumber = phoneNumber
+      user.phoneUpdatedAt = phoneNumber ? DateTime.now() : user.phoneUpdatedAt
       user.hasCompletedRegistration = true
       await user.save()
 
@@ -254,6 +262,7 @@ export default class AuthController {
         success: true,
         message: 'Registration completed successfully',
         data: token,
+        token,
       })
     } catch (error) {
       return response.badRequest(getErrorObject(error))

@@ -15,30 +15,16 @@ import PropertyCreatedNotification from '#mails/property_created_notification'
 import PropertyPublishedNotification from '#mails/property_published_notification'
 import PropertyRejectedNotification from '#mails/property_rejected_notification'
 import PropertyService from '#services/property'
+import SubscriptionLifecycleService from '#services/subscription_lifecycle'
 
 export default class PropertiesController {
-  private getPropertyLimit(planName: string): number {
-    switch (planName) {
-      case 'FREE':
-        return 3 // Allow up to 3 for free users
-      case 'SILVER':
-        return 10
-      case 'GOLD':
-        return 30
-      case 'PLATINUM':
-        return 60
-      case 'UNLIMITED':
-        return Infinity
-      default:
-        return 3 // Default to free limit
-    }
-  }
   async index({ response, request, logger, auth }: HttpContext) {
     try {
   const page = Number(request.input('page', 1)) || 1
   const limit = Number(request.input('limit', 20)) || 20
 
-      const { status, categories, locations, pricing, search } = request.qs()
+      const { status, categories, locations, pricing, search, aff, affiliateId, shop, frontPage } =
+        request.qs()
 
       const isLoggedIn = await auth.check()
       const user = isLoggedIn ? auth.user! : null
@@ -53,6 +39,9 @@ export default class PropertiesController {
           locations,
           pricing,
           search,
+          affiliateId: affiliateId || aff,
+          shopOnly: shop === 'true' || shop === '1',
+          frontPage: frontPage === 'true' || frontPage === '1',
         },
         isAdmin: !!isAdmin,
       })
@@ -87,6 +76,13 @@ export default class PropertiesController {
         targetUserSubscriptionId = foundUser.subscriptionId
       }
 
+      await SubscriptionLifecycleService.processExpiredSubscriptions(targetUserIdForProperty)
+      const refreshedTargetUser = await User.find(targetUserIdForProperty)
+      if (refreshedTargetUser) {
+        targetUserSubscriptionStatus = refreshedTargetUser.subscriptionStatus
+        targetUserSubscriptionId = refreshedTargetUser.subscriptionId
+      }
+
       const currentPropertyCount = await Property.query()
         .where('userId', targetUserIdForProperty)
         .count('* as total')
@@ -97,7 +93,7 @@ export default class PropertiesController {
           : null
 
       const planName = userPlan?.plan?.name || 'FREE'
-      const propertyLimit = this.getPropertyLimit(planName)
+      const propertyLimit = SubscriptionLifecycleService.getPostLimit(planName)
 
       if (currentPropertyCount[0].$extras.total >= propertyLimit) {
         return response.forbidden({
@@ -241,6 +237,7 @@ export default class PropertiesController {
         .preload('user')
         .preload('category')
         .preload('state')
+        .preload('city')
         .firstOrFail()
 
       if (property.status === 'published' && property.userId !== auth.user?.id) {
@@ -267,6 +264,13 @@ export default class PropertiesController {
       const isSubscribed = user.subscriptionStatus === 'active'
 
       const property = await Property.findOrFail(params.id)
+
+      if (property.userId !== user.id && user.role !== 'admin') {
+        return response.forbidden({
+          success: false,
+          message: 'You are not authorized to edit this property.',
+        })
+      }
 
       if (property.availability === 'sold') {
         return response.forbidden({
@@ -350,7 +354,7 @@ export default class PropertiesController {
       if (payload.removedImages && Array.isArray(payload.removedImages)) {
         for (const imageId of payload.removedImages) {
           const imageToDelete = await PropertyFile.find(imageId)
-          if (imageToDelete) {
+          if (imageToDelete && imageToDelete.propertyId === property.id) {
             // Delete the file from storage
             await aws.deleteFile(imageToDelete.fileName)
             // Delete the record
@@ -359,7 +363,19 @@ export default class PropertiesController {
         }
       }
 
+      const remainingFiles = await property.related('files').query().orderBy('created_at', 'asc')
+      const defaultFileStillExists = remainingFiles.some(
+        (file) => file.fileUrl === property.defaultImageUrl
+      )
+      if (!defaultFileStillExists) {
+        const firstImage = remainingFiles.find((file) => file.fileType === 'image') || remainingFiles[0]
+        property.defaultImageUrl = firstImage ? firstImage.fileUrl : undefined
+      }
+
       const { files: _, removedImages: __, ...restPayload } = payload
+      if (property.status === 'rejected' && user.role !== 'admin') {
+        property.status = 'draft'
+      }
       await property.merge(restPayload).save()
 
       logger.info('Property updated successfully')
@@ -455,9 +471,17 @@ export default class PropertiesController {
   async destroy({ auth, logger, response, params, bouncer }: HttpContext) {
     try {
       await auth.authenticate()
+      const user = auth.user!
       await bouncer.with('UserPolicy').authorize('canUploadProperties')
 
       const property = await Property.findOrFail(params.id)
+
+      if (property.userId !== user.id && user.role !== 'admin') {
+        return response.forbidden({
+          success: false,
+          message: 'You are not authorized to delete this property.',
+        })
+      }
 
       if (property.availability === 'sold') {
         return response.badRequest({

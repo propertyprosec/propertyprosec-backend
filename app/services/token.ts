@@ -15,7 +15,7 @@ export default class AuthTokenService {
       await hasExistingOtp.delete()
     }
 
-    const expiresAt = DateTime.now().plus({ minutes: FIXED_TIME_VALUES.TWENTY_MINUTES })
+    const expiresAt = DateTime.now().plus({ seconds: FIXED_TIME_VALUES.TWENTY_MINUTES })
 
     await Otp.create({
       userId: user.id,

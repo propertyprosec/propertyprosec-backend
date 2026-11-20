@@ -1,274 +1,239 @@
-// import SubCategory from '#models/subcategory'
-// import { BaseSeeder } from '@adonisjs/lucid/seeders'
-// import { v5 as uuidv5 } from 'uuid'
-// import { CATEGORY_IDS } from './AAAcategory_seeder.js'
-// import { UUID_NAMESPACES } from '../../app/constants/namespaces.js'
+import SubCategory from '#models/subcategory'
+import { BaseSeeder } from '@adonisjs/lucid/seeders'
+import { v5 as uuidv5 } from 'uuid'
+import CategorySeeder, { CATEGORY_IDS } from './Acategory_seeder.js'
+import { UUID_NAMESPACES } from '../../app/constants/namespaces.js'
 
-// export default class extends BaseSeeder {
-//   async run() {
-//     const subcategories = [
-//       // Rent subcategories
-//       {
-//         name: 'Apartments',
-//         categoryId: CATEGORY_IDS.RENT,
-//       },
-//       {
-//         name: 'Houses',
-//         categoryId: CATEGORY_IDS.RENT,
-//       },
-//       {
-//         name: 'Commercial Spaces',
-//         categoryId: CATEGORY_IDS.RENT,
-//       },
+export default class extends BaseSeeder {
+  async run() {
+    // Ensure categories exist before seeding subcategories
+    await new CategorySeeder(this.client).run()
 
-//       // Sale subcategories
-//       {
-//         name: 'Apartments',
-//         categoryId: CATEGORY_IDS.SALE,
-//       },
-//       {
-//         name: 'Houses',
-//         categoryId: CATEGORY_IDS.SALE,
-//       },
-//       {
-//         name: 'Land',
-//         categoryId: CATEGORY_IDS.SALE,
-//       },
+    const subcategories = [
+      // Rent subcategories
+      {
+        name: 'Apartments',
+        categoryId: CATEGORY_IDS.RENT,
+      },
+      {
+        name: 'Houses',
+        categoryId: CATEGORY_IDS.RENT,
+      },
+      {
+        name: 'Commercial Spaces',
+        categoryId: CATEGORY_IDS.RENT,
+      },
 
-// //       // Shortlet subcategories
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440006',
-//         name: 'Vacation Homes',
-//         categoryId: CATEGORY_IDS.SHORTLET,
-//       },
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440007',
-//         name: 'Service Apartments',
-//         categoryId: CATEGORY_IDS.SHORTLET,
-//       },
+      // Sale subcategories
+      {
+        name: 'Apartments',
+        categoryId: CATEGORY_IDS.SALE,
+      },
+      {
+        name: 'Houses',
+        categoryId: CATEGORY_IDS.SALE,
+      },
+      {
+        name: 'Land',
+        categoryId: CATEGORY_IDS.SALE,
+      },
 
-//       // Fashion subcategories
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440008',
-//         name: "Men's Clothing",
-//         categoryId: CATEGORY_IDS.FASHION,
-//       },
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440009',
-//         name: "Women's Clothing",
-//         categoryId: CATEGORY_IDS.FASHION,
-//       },
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440010',
-//         name: 'Shoes',
-//         categoryId: CATEGORY_IDS.FASHION,
-//       },
+      // Shortlet subcategories
+      {
+        name: 'Vacation Homes',
+        categoryId: CATEGORY_IDS.SHORTLET,
+      },
+      {
+        name: 'Service Apartments',
+        categoryId: CATEGORY_IDS.SHORTLET,
+      },
 
-//       // Home/Office subcategories
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440011',
-//         name: 'Kitchen Appliances',
-//         categoryId: CATEGORY_IDS.HOME_OFFICE,
-//       },
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440012',
-//         name: 'Office Equipment',
-//         categoryId: CATEGORY_IDS.HOME_OFFICE,
-//       },
+      // Fashion subcategories
+      {
+        name: "Men's Clothing",
+        categoryId: CATEGORY_IDS.FASHION,
+      },
+      {
+        name: "Women's Clothing",
+        categoryId: CATEGORY_IDS.FASHION,
+      },
+      {
+        name: 'Shoes',
+        categoryId: CATEGORY_IDS.FASHION,
+      },
 
-// //       // Furniture subcategories
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440013',
-//         name: 'Living Room',
-//         categoryId: CATEGORY_IDS.FURNITURE,
-//       },
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440014',
-//         name: 'Bedroom',
-//         categoryId: CATEGORY_IDS.FURNITURE,
-//       },
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440015',
-//         name: 'Office Furniture',
-//         categoryId: CATEGORY_IDS.FURNITURE,
-//       },
+      // Home/Office subcategories
+      {
+        name: 'Kitchen Appliances',
+        categoryId: CATEGORY_IDS.HOME_OFFICE,
+      },
+      {
+        name: 'Office Equipment',
+        categoryId: CATEGORY_IDS.HOME_OFFICE,
+      },
 
-//       // Vehicles subcategories
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440016',
-//         name: 'Cars',
-//         categoryId: CATEGORY_IDS.VEHICLES,
-//       },
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440017',
-//         name: 'Motorcycles',
-//         categoryId: CATEGORY_IDS.VEHICLES,
-//       },
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440018',
-//         name: 'Auto Parts',
-//         categoryId: CATEGORY_IDS.VEHICLES,
-//       },
+      // Furniture subcategories
+      {
+        name: 'Living Room',
+        categoryId: CATEGORY_IDS.FURNITURE,
+      },
+      {
+        name: 'Bedroom',
+        categoryId: CATEGORY_IDS.FURNITURE,
+      },
+      {
+        name: 'Office Furniture',
+        categoryId: CATEGORY_IDS.FURNITURE,
+      },
 
-//       // Electronics subcategories
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440019',
-//         name: 'TVs',
-//         categoryId: CATEGORY_IDS.ELECTRONICS,
-//       },
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440020',
-//         name: 'Audio Systems',
-//         categoryId: CATEGORY_IDS.ELECTRONICS,
-//       },
+      // Vehicles subcategories
+      {
+        name: 'Cars',
+        categoryId: CATEGORY_IDS.VEHICLES,
+      },
+      {
+        name: 'Motorcycles',
+        categoryId: CATEGORY_IDS.VEHICLES,
+      },
+      {
+        name: 'Auto Parts',
+        categoryId: CATEGORY_IDS.VEHICLES,
+      },
 
-// //       // Construction subcategories
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440021',
-//         name: 'Building Materials',
-//         categoryId: CATEGORY_IDS.CONSTRUCTION,
-//       },
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440022',
-//         name: 'Tools',
-//         categoryId: CATEGORY_IDS.CONSTRUCTION,
-//       },
+      // Electronics subcategories
+      {
+        name: 'TVs',
+        categoryId: CATEGORY_IDS.ELECTRONICS,
+      },
+      {
+        name: 'Audio Systems',
+        categoryId: CATEGORY_IDS.ELECTRONICS,
+      },
 
-//       // Machinery subcategories
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440023',
-//         name: 'Industrial',
-//         categoryId: CATEGORY_IDS.MACHINERY,
-//       },
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440024',
-//         name: 'Agricultural',
-//         categoryId: CATEGORY_IDS.MACHINERY,
-//       },
+      // Construction subcategories
+      {
+        name: 'Building Materials',
+        categoryId: CATEGORY_IDS.CONSTRUCTION,
+      },
+      {
+        name: 'Tools',
+        categoryId: CATEGORY_IDS.CONSTRUCTION,
+      },
 
-//       // Health & Beauty subcategories
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440025',
-//         name: 'Skincare',
-//         categoryId: CATEGORY_IDS.HEALTH_BEAUTY,
-//       },
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440026',
-//         name: 'Makeup',
-//         categoryId: CATEGORY_IDS.HEALTH_BEAUTY,
-//       },
+      // Machinery subcategories
+      {
+        name: 'Industrial',
+        categoryId: CATEGORY_IDS.MACHINERY,
+      },
+      {
+        name: 'Agricultural',
+        categoryId: CATEGORY_IDS.MACHINERY,
+      },
 
-//       // Services subcategories
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440027',
-//         name: 'Cleaning',
-//         categoryId: CATEGORY_IDS.SERVICES,
-//       },
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440028',
-//         name: 'Repairs',
-//         categoryId: CATEGORY_IDS.SERVICES,
-//       },
+      // Health & Beauty subcategories
+      {
+        name: 'Skincare',
+        categoryId: CATEGORY_IDS.HEALTH_BEAUTY,
+      },
+      {
+        name: 'Makeup',
+        categoryId: CATEGORY_IDS.HEALTH_BEAUTY,
+      },
 
-// //       // Agriculture/Food subcategories
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440029',
-//         name: 'Fresh Produce',
-//         categoryId: CATEGORY_IDS.AGRICULTURE,
-//       },
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440030',
-//         name: 'Livestock',
-//         categoryId: CATEGORY_IDS.AGRICULTURE,
-//       },
+      // Services subcategories
+      {
+        name: 'Cleaning',
+        categoryId: CATEGORY_IDS.SERVICES,
+      },
+      {
+        name: 'Repairs',
+        categoryId: CATEGORY_IDS.SERVICES,
+      },
 
-//       // Medical Equipment subcategories
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440031',
-//         name: 'Diagnostic Equipment',
-//         categoryId: CATEGORY_IDS.MEDICAL,
-//       },
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440032',
-//         name: 'Patient Care',
-//         categoryId: CATEGORY_IDS.MEDICAL,
-//       },
+      // Agriculture/Food subcategories
+      {
+        name: 'Fresh Produce',
+        categoryId: CATEGORY_IDS.AGRICULTURE,
+      },
+      {
+        name: 'Livestock',
+        categoryId: CATEGORY_IDS.AGRICULTURE,
+      },
 
-// //       // Phones & Computers subcategories
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440033',
-//         name: 'Smartphones',
-//         categoryId: CATEGORY_IDS.PHONES_COMPUTERS,
-//       },
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440034',
-//         name: 'Laptops',
-//         categoryId: CATEGORY_IDS.PHONES_COMPUTERS,
-//       },
+      // Medical Equipment subcategories
+      {
+        name: 'Diagnostic Equipment',
+        categoryId: CATEGORY_IDS.MEDICAL,
+      },
+      {
+        name: 'Patient Care',
+        categoryId: CATEGORY_IDS.MEDICAL,
+      },
 
-// //       // Books subcategories
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440035',
-//         name: 'Academic',
-//         categoryId: CATEGORY_IDS.BOOKS,
-//       },
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440036',
-//         name: 'Fiction',
-//         categoryId: CATEGORY_IDS.BOOKS,
-//       },
+      // Phones & Computers subcategories
+      {
+        name: 'Smartphones',
+        categoryId: CATEGORY_IDS.PHONES_COMPUTERS,
+      },
+      {
+        name: 'Laptops',
+        categoryId: CATEGORY_IDS.PHONES_COMPUTERS,
+      },
 
-//       // Children Items subcategories
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440037',
-//         name: 'Toys',
-//         categoryId: CATEGORY_IDS.CHILDREN,
-//       },
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440038',
-//         name: 'Clothing',
-//         categoryId: CATEGORY_IDS.CHILDREN,
-//       },
+      // Books subcategories
+      {
+        name: 'Academic',
+        categoryId: CATEGORY_IDS.BOOKS,
+      },
+      {
+        name: 'Fiction',
+        categoryId: CATEGORY_IDS.BOOKS,
+      },
 
-//       // Sports & Art subcategories
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440039',
-//         name: 'Sports Equipment',
-//         categoryId: CATEGORY_IDS.SPORTS_ART,
-//       },
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440040',
-//         name: 'Art Supplies',
-//         categoryId: CATEGORY_IDS.SPORTS_ART,
-//       },
+      // Children Items subcategories
+      {
+        name: 'Toys',
+        categoryId: CATEGORY_IDS.CHILDREN,
+      },
+      {
+        name: 'Clothing',
+        categoryId: CATEGORY_IDS.CHILDREN,
+      },
 
-//       // Other Products subcategories
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440041',
-//         name: 'Miscellaneous',
-//         categoryId: CATEGORY_IDS.OTHER,
-//       },
-//       {
-//         id: '660e8400-e29b-41d4-a716-446655440042',
-//         name: 'Other Items',
-//         categoryId: CATEGORY_IDS.OTHER,
-//       },
-//     ]
+      // Sports & Art subcategories
+      {
+        name: 'Sports Equipment',
+        categoryId: CATEGORY_IDS.SPORTS_ART,
+      },
+      {
+        name: 'Art Supplies',
+        categoryId: CATEGORY_IDS.SPORTS_ART,
+      },
 
-//     for (const subcategory of subcategories) {
-//       // Create a consistent seed for UUID generation
-//       const subcategorySeed = `${subcategory.name}-${subcategory.categoryId}`
-//       const subcategoryId = uuidv5(subcategorySeed, UUID_NAMESPACES.SUBCATEGORY)
-      
-//       await SubCategory.updateOrCreate(
-//         { name: subcategory.name, categoryId: subcategory.categoryId },
-//         {
-//           id: subcategoryId,
-//           name: subcategory.name,
-//           status: 'active',
-//           categoryId: subcategory.categoryId,
-//         }
-//       )
-//     }
-//   }
-// }
+      // Other Products subcategories
+      {
+        name: 'Miscellaneous',
+        categoryId: CATEGORY_IDS.OTHER,
+      },
+      {
+        name: 'Other Items',
+        categoryId: CATEGORY_IDS.OTHER,
+      },
+    ]
+
+    for (const subcategory of subcategories) {
+      const subcategorySeed = `${subcategory.name}-${subcategory.categoryId}`
+      const subcategoryId = uuidv5(subcategorySeed, UUID_NAMESPACES.SUBCATEGORY)
+
+      await SubCategory.updateOrCreate(
+        { name: subcategory.name, categoryId: subcategory.categoryId },
+        {
+          id: subcategoryId,
+          name: subcategory.name,
+          status: 'active',
+          categoryId: subcategory.categoryId,
+        }
+      )
+    }
+  }
+}

@@ -56,16 +56,22 @@ export default class CountriesController {
 
   public async show({ params, response, logger }: HttpContext) {
     try {
-      const country = await Country.query()
-        .where('id', params.id)
-        .preload('states', (statesQuery) => {
-          statesQuery.orderBy('name').preload('cities', (citiesQuery) => {
-            citiesQuery.orderBy('name')
-          })
-        })
-        .firstOrFail()
+      const country = await cache.getOrSet({
+        key: `country:${params.id}`,
+        factory: async () => {
+          const result = await Country.query()
+            .where('id', params.id)
+            .preload('states', (statesQuery) => {
+              statesQuery.orderBy('name').preload('cities', (citiesQuery) => {
+                citiesQuery.orderBy('name')
+              })
+            })
+            .firstOrFail()
 
-      logger.info(`Country fetched successfully with ID: ${params.id}`)
+          return result.toJSON()
+        },
+        ttl: '1h',
+      })
 
       return response.ok({
         success: true,

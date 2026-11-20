@@ -38,6 +38,7 @@ export const ALPHA_NUMERIC_STRING = `${ALPHA_STRING}${NUMERIC_STRING}`
 export const NIGERIA_COUNTRY_ID = '161'
 
 export const AFFILIATE_COMMISSION_RATES = {
-  SALE: 0.02, // 2% for sale properties
-  RENT_SHORTLET: 0.05, // 5% for rent/shortlet properties
+  SALE: 0.025, // flat 2.5%
+  RENT_SHORTLET: 0.025, // flat 2.5%
+  PRODUCT: 0.025, // flat 2.5%
 } as const

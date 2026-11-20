@@ -1,11 +1,16 @@
 import { getErrorObject } from '#helpers/error'
-import { propertyCommission } from '#helpers/general'
+import { productCommission, propertyCommission } from '#helpers/general'
+import AffiliateProduct from '#models/affiliate_product'
 import AffiliateProperty from '#models/affiliate_property'
+import Product from '#models/product'
 import Property from '#models/property'
+import Transaction from '#models/transaction'
 import Wallet from '#models/wallet'
 import { addToAffiliateShopValidator } from '#validators/affiliate'
 import type { HttpContext } from '@adonisjs/core/http'
 import db from '@adonisjs/lucid/services/db'
+import { DateTime } from 'luxon'
+import { nanoid } from 'nanoid'
 
 export default class AffiliatesController {
   async saveToShop({ auth, request, response }: HttpContext) {
@@ -13,9 +18,60 @@ export default class AffiliatesController {
       await auth.authenticate()
       const user = auth.user!
 
-      const { propertyId } = await request.validateUsing(addToAffiliateShopValidator)
+      const { propertyId, productId } = await request.validateUsing(addToAffiliateShopValidator)
 
-      const property = await Property.findBy('id', propertyId)
+      if (productId) {
+        const product = await Product.find(productId)
+        if (!product) {
+          return response.notFound({
+            status: 'error',
+            message: 'Product not found',
+          })
+        }
+
+        const existingAffiliateProduct = await AffiliateProduct.query()
+          .where('affiliateUserId', user.id)
+          .where('productId', productId)
+          .first()
+
+        const commission = productCommission(Number(product.price || 0))
+
+        if (existingAffiliateProduct) {
+          existingAffiliateProduct.isActive = true
+          existingAffiliateProduct.commission = commission
+          await existingAffiliateProduct.save()
+
+          return response.ok({
+            status: 'success',
+            message: 'Product is in your shop',
+            data: {
+              product,
+              commission,
+            },
+          })
+        }
+
+        await AffiliateProduct.create({
+          affiliateUserId: user.id,
+          productId,
+          commission,
+          isActive: true,
+        })
+
+        return response.created({
+          status: 'success',
+          message: 'Product saved to shop successfully',
+          data: {
+            product,
+            commission,
+          },
+        })
+      }
+
+      const property = await Property.query()
+        .where('id', propertyId!)
+        .preload('category')
+        .first()
 
       if (!property) {
         return response.notFound({
@@ -26,21 +82,33 @@ export default class AffiliatesController {
 
       const existingAffiliate = await AffiliateProperty.query()
         .where('affiliateUserId', user.id)
-        .where('propertyId', propertyId)
+        .where('propertyId', propertyId!)
         .first()
 
+      const commission = propertyCommission(
+        property.price,
+        property.categoryId,
+        property.category?.name
+      )
+
       if (existingAffiliate) {
-        return response.conflict({
-          status: 'error',
-          message: 'Property already exists in your shop',
+        existingAffiliate.isActive = true
+        existingAffiliate.commission = commission
+        await existingAffiliate.save()
+
+        return response.ok({
+          status: 'success',
+          message: 'Property is in your shop',
+          data: {
+            property,
+            commission,
+          },
         })
       }
 
-      const commission = propertyCommission(property.price)
-
       await AffiliateProperty.create({
         affiliateUserId: user.id,
-        propertyId,
+        propertyId: propertyId!,
         commission,
         isActive: true,
       })
@@ -68,12 +136,13 @@ export default class AffiliatesController {
       const isInShop = await AffiliateProperty.query()
         .where('affiliateUserId', user.id)
         .where('propertyId', propertyId)
+        .where('isActive', true)
         .first()
 
       logger.info(
         'AffiliatesController.isPropertyInShop - Checked if product is in shop successfully'
       )
-      return response.created({
+      return response.ok({
         status: 'success',
         message: 'Checked if product is in shop successfully',
         data: isInShop,
@@ -87,6 +156,35 @@ export default class AffiliatesController {
     }
   }
 
+  async isProductInShop({ auth, response, params, logger }: HttpContext) {
+    try {
+      await auth.authenticate()
+      const user = auth.user!
+      const { productId } = params
+
+      const isInShop = await AffiliateProduct.query()
+        .where('affiliateUserId', user.id)
+        .where('productId', productId)
+        .where('isActive', true)
+        .first()
+
+      logger.info(
+        'AffiliatesController.isProductInShop - Checked if product is in shop successfully'
+      )
+      return response.ok({
+        status: 'success',
+        message: 'Checked if product is in shop successfully',
+        data: isInShop,
+      })
+    } catch (error) {
+      logger.error(
+        error,
+        'AffiliatesController.isProductInShop - Error in checking if product is in shop'
+      )
+      return response.internalServerError(getErrorObject(error))
+    }
+  }
+
   async myShop({ auth, response, bouncer }: HttpContext) {
     try {
       await auth.authenticate()
@@ -94,23 +192,63 @@ export default class AffiliatesController {
 
       const user = auth.user!
 
-      const affiliateProperties = await AffiliateProperty.query()
-        .where('affiliateUserId', user.id)
-        .where('isActive', true)
-        .preload('property', (query) => {
-          query.preload('files')
-        })
-        .orderBy('created_at', 'desc')
+      const [affiliateProperties, affiliateProducts] = await Promise.all([
+        AffiliateProperty.query()
+          .where('affiliateUserId', user.id)
+          .where('isActive', true)
+          .preload('property', (query) => {
+            query.preload('files').preload('category').preload('state').preload('city')
+          })
+          .orderBy('created_at', 'desc'),
+        AffiliateProduct.query()
+          .where('affiliateUserId', user.id)
+          .where('isActive', true)
+          .preload('product', (query) => {
+            query
+              .preload('files')
+              .preload('category')
+              .preload('subcategory')
+              .preload('state')
+              .preload('city')
+          })
+          .orderBy('created_at', 'desc'),
+      ])
 
-      const properties = affiliateProperties.map((ap) => ap.property)
+      const properties = affiliateProperties
+        .filter((ap) => Boolean(ap.property))
+        .map((ap) => {
+          const propJson = ap.property.toJSON()
+          const expectedCommission = propertyCommission(
+            Number(propJson.price || 0),
+            propJson.categoryId,
+            propJson.category?.name
+          )
+          return {
+            ...propJson,
+            commission: expectedCommission,
+            defaultImageUrl: propJson.files?.[0]?.fileUrl || propJson.defaultImageUrl || null,
+          }
+        })
+
+      const products = affiliateProducts
+        .filter((ap) => Boolean(ap.product))
+        .map((ap) => {
+          const prodJson = ap.product.toJSON()
+          const expectedCommission = productCommission(Number(prodJson.price || 0))
+          return {
+            ...prodJson,
+            commission: expectedCommission,
+            defaultImageUrl: prodJson.files?.[0]?.fileUrl || prodJson.defaultImageUrl || null,
+          }
+        })
 
       return response.ok({
         success: true,
         message: 'Shop items fetched successfully',
         data: {
           properties,
-          products: [],
-          totalItems: properties.length,
+          products,
+          totalItems: properties.length + products.length,
         },
       })
     } catch (error) {
@@ -124,12 +262,21 @@ export default class AffiliatesController {
       await auth.authenticate()
       const user = auth.user!
 
-      const { itemId, itemType } = request.only(['itemId', 'itemType'])
+      const productId = request.input('productId') || request.qs()?.productId
+      const itemId =
+        request.input('itemId') ||
+        request.input('propertyId') ||
+        productId ||
+        request.qs()?.itemId
+      const itemType =
+        request.input('itemType') ||
+        request.qs()?.itemType ||
+        (productId ? 'product' : 'property')
 
-      if (!itemId || !itemType) {
+      if (!itemId) {
         return response.badRequest({
           status: 'error',
-          message: 'Item ID and type are required',
+          message: 'Item ID is required',
         })
       }
 
@@ -138,8 +285,11 @@ export default class AffiliatesController {
           .where('affiliateUserId', user.id)
           .where('propertyId', itemId)
           .delete()
-      } else if (itemType === 'product') {
-        // This would depend on your product-affiliate relationship
+      } else if (itemType === 'product' || Boolean(productId)) {
+        await AffiliateProduct.query()
+          .where('affiliateUserId', user.id)
+          .where('productId', itemId)
+          .delete()
       } else {
         return response.badRequest({
           status: 'error',
@@ -171,15 +321,40 @@ export default class AffiliatesController {
         affiliateWallet = await Wallet.create({
           userId: user.id,
           type: 'affiliate',
+          balance: 0,
+          ledgerBalance: 0,
+          totalBalance: 0,
+          totalSpent: 0,
+          currency: 'NGN',
         })
       }
 
-      const affiliateTransactions = await db
-        .from('transactions')
-        .where('userId', user.id)
-        .where('type', 'property_purchase')
-        .count('*')
-        .first()
+      const [salesCountResult, propertyShopCountResult, productShopCountResult] = await Promise.all([
+        db
+          .from('transactions')
+          .where('user_id', user.id)
+          .andWhere((q) => {
+            q.where('reference', 'like', 'AFF-%').orWhere('type', 'commission')
+          })
+          .count('* as total')
+          .first(),
+        db
+          .from('affiliate_properties')
+          .where('affiliate_user_id', user.id)
+          .where('is_active', true)
+          .count('* as total')
+          .first(),
+        db
+          .from('affiliate_products')
+          .where('affiliate_user_id', user.id)
+          .where('is_active', true)
+          .count('* as total')
+          .first(),
+      ])
+
+      const noOfSales = Number(salesCountResult?.total || 0)
+      const shopItemsCount =
+        Number(propertyShopCountResult?.total || 0) + Number(productShopCountResult?.total || 0)
 
       logger.info('AffiliatesController.commisionSummary - Commision summary fetched successfully')
       return response.ok({
@@ -187,7 +362,8 @@ export default class AffiliatesController {
         message: 'Commision summary fetched successfully',
         data: {
           affiliateWallet,
-          noOfSales: affiliateTransactions?.count,
+          noOfSales,
+          shopItemsCount,
         },
       })
     } catch (error) {
@@ -198,4 +374,83 @@ export default class AffiliatesController {
       return response.internalServerError(getErrorObject(error))
     }
   }
+
+  async requestWithdrawal({ auth, request, response }: HttpContext) {
+    try {
+      await auth.authenticate()
+      const user = auth.user!
+
+      const rawAmount = Number(request.input('amount', 0))
+      if (!Number.isFinite(rawAmount) || rawAmount <= 0) {
+        return response.badRequest({
+          status: 'error',
+          message: 'Please enter a valid withdrawal amount greater than 0.',
+        })
+      }
+
+      if (!user.bankAccountNumber || !user.bankName) {
+        return response.badRequest({
+          status: 'error',
+          message:
+            'Please add your bank account details in Profile Settings before requesting a payout.',
+        })
+      }
+
+      const result = await db.transaction(async (trx) => {
+        const wallet = await Wallet.query({ client: trx })
+          .where('userId', user.id)
+          .where('type', 'affiliate')
+          .forUpdate()
+          .first()
+
+        const availableBalance = Number(wallet?.balance || 0)
+        if (!wallet || availableBalance < rawAmount) {
+          throw new Error('Insufficient available wallet balance for this withdrawal.')
+        }
+
+        wallet.balance = Math.max(0, availableBalance - rawAmount)
+        wallet.totalSpent = Number(wallet.totalSpent || 0) + rawAmount
+        await wallet.useTransaction(trx).save()
+
+        const withdrawalTx = await Transaction.create(
+          {
+            userId: user.id,
+            transactionType: 'AFFILIATE',
+            amount: rawAmount,
+            actualAmount: rawAmount,
+            type: 'property_purchase',
+            isVerified: true,
+            status: 'PENDING',
+            date: DateTime.now().toISO(),
+            currency: (wallet.currency as any) || 'NGN',
+            narration: `Withdrawal payout to ${user.bankName} (${user.bankAccountNumber})`,
+            providerStatus: 'pending',
+            provider: 'PAYSTACK',
+            reference: 'WDR-' + nanoid(10),
+            providerResponse: JSON.stringify({
+              withdrawal: true,
+              bankName: user.bankName,
+              accountNumber: user.bankAccountNumber,
+              accountName: user.bankAccountName || user.fullName,
+            }),
+          },
+          { client: trx }
+        )
+
+        return { wallet, withdrawalTx }
+      })
+
+      return response.ok({
+        status: 'success',
+        message: 'Withdrawal request submitted successfully.',
+        data: result,
+      })
+    } catch (error: any) {
+      return response.badRequest({
+        status: 'error',
+        message: error?.message || 'Failed to submit withdrawal request.',
+      })
+    }
+  }
 }
+

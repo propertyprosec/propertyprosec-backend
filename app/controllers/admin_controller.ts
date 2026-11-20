@@ -1,4 +1,6 @@
 import { getErrorObject } from '#helpers/error'
+import { propertyCommission } from '#helpers/general'
+import AffiliateProperty from '#models/affiliate_property'
 import Property from '#models/property'
 import PropertyPurchase from '#models/property_purchase'
 import User from '#models/user'
@@ -8,6 +10,7 @@ import UserSetting from '#models/user_setting'
 import Subscription from '#models/subscription'
 import type { HttpContext } from '@adonisjs/core/http'
 import PropertyService from '#services/property'
+import ProductService from '#services/product'
 import { IUserRoleEnum } from '../interfaces/user.js'
 
 export default class AdminController {
@@ -103,6 +106,59 @@ export default class AdminController {
       return response.ok({
         success: true,
         message: 'Properties fetched successfully',
+        data,
+      })
+    } catch (error) {
+      return response.internalServerError(getErrorObject(error))
+    }
+  }
+
+  public async fetchProducts({ auth, response, request, bouncer }: HttpContext) {
+    try {
+      await auth.authenticate()
+      await bouncer.with('UserPolicy').authorize('isAdmin')
+
+      const page = Number(request.input('page', 1)) || 1
+      const limitInput = request.input('limit', request.input('per_page', 20))
+      const limit = Number(limitInput) || 20
+      const {
+        status,
+        categories,
+        categoryId,
+        subcategoryId,
+        locations,
+        stateId,
+        pricing,
+        minPrice,
+        maxPrice,
+        condition,
+        search,
+        searchQuery,
+      } = request.qs()
+
+      const data = await ProductService.fetchProducts({
+        page,
+        limit,
+        filters: {
+          status,
+          categories,
+          categoryId,
+          subcategoryId,
+          locations,
+          stateId,
+          pricing,
+          minPrice,
+          maxPrice,
+          condition,
+          search,
+          searchQuery,
+        },
+        isAdmin: true,
+      })
+
+      return response.ok({
+        success: true,
+        message: 'Products fetched successfully',
         data,
       })
     } catch (error) {
@@ -454,8 +510,20 @@ export default class AdminController {
         })
       }
 
+      const shopRows = await AffiliateProperty.query()
+        .where('affiliateUserId', affiliateId)
+        .where('isActive', true)
+        .select('propertyId', 'commission')
+
+      const shopPropertyIds = shopRows.map((row) => row.propertyId)
+
       const properties = await Property.query()
-        .where('affiliateId', affiliateId)
+        .where((builder) => {
+          builder.where('affiliateId', affiliateId)
+          if (shopPropertyIds.length > 0) {
+            builder.orWhereIn('id', shopPropertyIds)
+          }
+        })
         .preload('files')
         .preload('category')
         .preload('state')
@@ -463,12 +531,27 @@ export default class AdminController {
         .orderBy(validSortBy, orderDirection)
         .paginate(page, perPage)
 
+      const propertiesJson = properties.toJSON()
+      const enrichedProperties = propertiesJson.data.map((item: any) => {
+        const prop = typeof item.toJSON === 'function' ? item.toJSON() : item
+        const expectedCommission = propertyCommission(
+          Number(prop.price || 0),
+          prop.categoryId,
+          prop.category?.name
+        )
+        return {
+          ...prop,
+          commission: expectedCommission,
+          defaultImageUrl: prop.files?.[0]?.fileUrl || prop.defaultImageUrl || null,
+        }
+      })
+
       return response.ok({
         success: true,
         message: 'Affiliate properties fetched successfully',
         data: {
-          properties: properties.toJSON().data,
-          meta: properties.toJSON().meta,
+          properties: enrichedProperties,
+          meta: propertiesJson.meta,
           affiliate: affiliate.toJSON(),
         },
       })

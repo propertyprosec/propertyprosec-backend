@@ -128,6 +128,12 @@ export default class User extends compose(BaseModel, AuthFinder) {
   @column()
   declare bankAccountName: string | null
 
+  @column.dateTime()
+  declare phoneUpdatedAt: DateTime | null
+
+  @column.dateTime()
+  declare bankUpdatedAt: DateTime | null
+
   // subscription
 
   @column()

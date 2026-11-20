@@ -30,6 +30,8 @@ import SettingsController from '#controllers/settings_controller'
 import InspectionDetailsController from '#controllers/inspection_details_controller'
 import ContactController from '#controllers/contact_controller'
 import NewsletterController from '#controllers/newsletter_controller'
+import OrdersController from '#controllers/orders_controller'
+import CoInvestmentsController from '#controllers/co_investments_controller'
 
 router.get('/', async () => {
   return {
@@ -61,6 +63,7 @@ router
       .group(() => {
         router.get('/users', [AdminController, 'fetchAllUsers'])
         router.get('/properties', [AdminController, 'fetchProperties'])
+        router.get('/products', [AdminController, 'fetchProducts'])
         router.get('/property-purchases', [AdminController, 'fetchPropertyPurchases'])
         router.get('/properties/:propertyId/purchases', [AdminController, 'fetchPropertyPurchases'])
         router.patch('/property-purchases/:purchaseId/status', [
@@ -94,6 +97,7 @@ router
         router.patch('/update-profile', [UsersController, 'updateProfile'])
         router.patch('/admin/:userId', [UsersController, 'adminUpdateUser'])
         router.delete('/delete-file/:id', [UsersController, 'deleteFile'])
+        router.post('/request-change-otp', [UsersController, 'requestChangeOtp'])
         router.get('/:id', [UsersController, 'showAUser'])
         router.post('/buyer/approve/:userId', [AdminController, 'approveBuyerUser'])
         router.post('/buyer/reject/:userId', [AdminController, 'rejectBuyerUser'])
@@ -132,9 +136,11 @@ router
 
     router
       .group(() => {
+        router.get('/me', [ProductsController, 'myProducts'])
         router.get('/:id', [ProductsController, 'show'])
         router.get('/', [ProductsController, 'index'])
         router.post('/', [ProductsController, 'store'])
+        router.patch('/status/admin/:id', [ProductsController, 'updateProductStatus'])
         router.patch('/:id', [ProductsController, 'update'])
         router.delete('/:id', [ProductsController, 'destroy'])
       })
@@ -144,9 +150,12 @@ router
       .group(() => {
         router.get('/myshop', [AffiliatesController, 'myShop'])
         router.get('/property/:propertyId', [AffiliatesController, 'isPropertyInShop'])
+        router.get('/product/:productId', [AffiliatesController, 'isProductInShop'])
         router.get('/stats', [AffiliatesController, 'commisionSummary'])
         router.post('/add-to-shop', [AffiliatesController, 'saveToShop'])
         router.post('/remove-from-shop', [AffiliatesController, 'removeFromShop'])
+        router.delete('/remove-from-shop', [AffiliatesController, 'removeFromShop'])
+        router.post('/withdraw', [AffiliatesController, 'requestWithdrawal'])
       })
       .prefix('affiliates')
 
@@ -226,6 +235,29 @@ router
 
     router.post('/contact', [ContactController, 'send'])
   router.post('/newsletter/subscribe', [NewsletterController, 'subscribe'])
+
+    router
+      .group(() => {
+        router.get('/', [OrdersController, 'index'])
+        router.get('/:id', [OrdersController, 'show'])
+        router.patch('/:id/delivered', [OrdersController, 'markDelivered'])
+        router.patch('/:id/feedback', [OrdersController, 'feedback'])
+        router.patch('/:id/admin/pay', [OrdersController, 'adminPay'])
+        router.patch('/:id/admin/withhold', [OrdersController, 'adminWithhold'])
+        router.patch('/:id/admin/refund', [OrdersController, 'adminRefund'])
+      })
+      .use(middleware.auth())
+      .prefix('orders')
+
+    router
+      .group(() => {
+        router.get('/', [CoInvestmentsController, 'index'])
+        router.get('/me', [CoInvestmentsController, 'myInvestments']).use(middleware.auth())
+        router.get('/:id', [CoInvestmentsController, 'show'])
+        router.post('/', [CoInvestmentsController, 'store']).use(middleware.auth())
+        router.post('/:id/invest', [CoInvestmentsController, 'invest']).use(middleware.auth())
+      })
+      .prefix('co-investments')
 
     router
       .group(() => {

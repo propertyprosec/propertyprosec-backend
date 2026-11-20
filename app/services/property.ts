@@ -1,4 +1,7 @@
+import { propertyCommission } from '#helpers/general'
+import AffiliateProperty from '#models/affiliate_property'
 import Property from '#models/property'
+import SubscriptionLifecycleService from '#services/subscription_lifecycle'
 
 interface PropertyFilters {
   status?: string
@@ -6,6 +9,9 @@ interface PropertyFilters {
   locations?: string
   pricing?: string
   search?: string
+  affiliateId?: string
+  shopOnly?: boolean
+  frontPage?: boolean
 }
 
 interface FetchPropertiesOptions {
@@ -29,7 +35,29 @@ export default class PropertyService {
   }
 
   static async fetchProperties({ page, limit, filters, isAdmin }: FetchPropertiesOptions) {
-    const { status: rawStatus, categories, locations, pricing, search } = filters
+    try {
+      await SubscriptionLifecycleService.processExpiredSubscriptions()
+    } catch {}
+
+    const {
+      status: rawStatus,
+      categories,
+      locations,
+      pricing,
+      search,
+      affiliateId,
+      shopOnly,
+      frontPage,
+    } = filters
+
+    let affiliateShopIds = new Set<string>()
+    if (affiliateId) {
+      const shopRows = await AffiliateProperty.query()
+        .where('affiliateUserId', affiliateId)
+        .where('isActive', true)
+        .select('propertyId')
+      affiliateShopIds = new Set(shopRows.map((row) => row.propertyId))
+    }
 
     const normalizedStatus = rawStatus?.toString().trim().toLowerCase()
     const effectiveStatus = normalizedStatus && normalizedStatus !== 'all' ? normalizedStatus : null
@@ -44,6 +72,9 @@ export default class PropertyService {
         if (!effectiveStatus) {
           query.where('status', 'published')
         }
+      })
+      .if(shopOnly && affiliateShopIds.size > 0, (query) => {
+        query.whereIn('id', Array.from(affiliateShopIds))
       })
       .if(effectiveStatus, (query) => {
         if (statusIsSold) {
@@ -97,6 +128,7 @@ export default class PropertyService {
       .preload('files')
       .preload('category')
       .preload('state')
+      .preload('city')
       .preload('user', (userQuery) => {
         userQuery.preload('subscription', (subscriptionQuery) => {
           subscriptionQuery.preload('plan')
@@ -138,8 +170,11 @@ export default class PropertyService {
           ? property.files.map((file: any) => ({
               id: file.id,
               propertyId: file.propertyId,
-              url: file.url,
-              type: file.type,
+              fileName: file.fileName,
+              fileUrl: file.fileUrl || file.url,
+              fileType: file.fileType || file.type,
+              url: file.fileUrl || file.url,
+              type: file.fileType || file.type,
               size: file.size,
               mimeType: file.mimeType,
               isDefault: file.isDefault,
@@ -206,19 +241,48 @@ export default class PropertyService {
               name: property.state.name,
             }
           : null,
+        city: property.city
+          ? {
+              id: property.city.id,
+              name: property.city.name,
+            }
+          : null,
       }
 
-      const planName = cleanProperty.user?.subscription?.plan?.name || null
-      let rankScore = 5
+      const activePlanName =
+        cleanProperty.user?.subscriptionStatus === 'active'
+          ? cleanProperty.user?.subscription?.plan?.name || null
+          : null
+      let rankScore = 4
+      let isFrontPage = false
 
-      if (planName === 'UNLIMITED') rankScore = 1
-      else if (planName === 'PLATINUM') rankScore = 2
-      else if (planName === 'GOLD') rankScore = 3
-      else if (planName === 'SILVER') rankScore = 4
-      else if (planName === 'FREE') rankScore = 5
+      if (activePlanName === 'BRONZE' || activePlanName === 'UNLIMITED') {
+        rankScore = 1
+        isFrontPage = true
+      } else if (activePlanName === 'SILVER' || activePlanName === 'PLATINUM') {
+        rankScore = 2
+      } else if (activePlanName === 'GOLD') {
+        rankScore = 3
+      } else {
+        rankScore = 4
+      }
+
+      const inAffiliateShop = affiliateShopIds.has(cleanProperty.id)
+      if (inAffiliateShop) {
+        rankScore = 0
+      }
+
+      const commission = propertyCommission(
+        Number(cleanProperty.price || 0),
+        cleanProperty.categoryId,
+        cleanProperty.category?.name
+      )
 
       return {
         ...cleanProperty,
+        commission,
+        inAffiliateShop,
+        isFrontPage,
         _rank: rankScore,
       }
     })
@@ -230,9 +294,11 @@ export default class PropertyService {
       return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     })
 
+    const frontPageItems = frontPage ? rankedData.filter((item) => item.isFrontPage) : []
+
     return {
       meta: propertiesJSON.meta,
-      data: rankedData,
+      data: frontPage && frontPageItems.length > 0 ? frontPageItems : rankedData,
     }
   }
 }

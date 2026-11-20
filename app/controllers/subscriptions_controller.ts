@@ -21,9 +21,8 @@ export default class SubscriptionsController {
           })
       }
 
-      const subscriptions = await query.orderBy('created_at', 'desc').paginate(page, limit)
-
-      const [totalResult, activeResult, expiredResult] = await Promise.all([
+      const [subscriptions, totalResult, activeResult, expiredResult] = await Promise.all([
+        query.orderBy('created_at', 'desc').paginate(page, limit),
         Subscription.query().count('*').first(),
         Subscription.query().whereRaw('end_date > NOW()').count('*').first(),
         Subscription.query().whereRaw('end_date <= NOW()').count('*').first(),
@@ -34,8 +33,6 @@ export default class SubscriptionsController {
       const expiredCount = Number(expiredResult?.$extras.count) || 0
 
       const subscriptionsWithStatus = subscriptions.toJSON()
-
-      console.log(' subscriptionsWithStatus:', subscriptionsWithStatus)
 
       return response.ok({
         success: true,
@@ -101,7 +98,8 @@ export default class SubscriptionsController {
 
       // Add calculated fields to each subscription
       const subscriptionsWithStatus = subscriptions.toJSON()
-      subscriptionsWithStatus.data = subscriptionsWithStatus.data.map((sub: any) => {
+      subscriptionsWithStatus.data = subscriptionsWithStatus.data.map((item: any) => {
+        const sub = typeof item.toJSON === 'function' ? item.toJSON() : item
         const now = new Date()
         const endDate = new Date(sub.endDate)
         const isActive = endDate > now

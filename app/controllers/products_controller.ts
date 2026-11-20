@@ -1,35 +1,84 @@
 import { getErrorObject } from '#helpers/error'
 import Product from '#models/product'
+import Subscription from '#models/subscription'
+import User from '#models/user'
 import { createProductValidator, updateProductValidator } from '#validators/product'
 import type { HttpContext } from '@adonisjs/core/http'
 import FilesService from '#services/files'
 import ProductFile from '#models/product_file'
-import db from '@adonisjs/lucid/services/db'
 import { MultipartFile } from '@adonisjs/core/bodyparser'
 import { NIGERIA_COUNTRY_ID } from '#constants/general'
+import ProductService from '#services/product'
+import SubscriptionLifecycleService from '#services/subscription_lifecycle'
+import vine from '@vinejs/vine'
+import aws from '#services/aws'
 
 export default class ProductsController {
-  async index({ response, request, logger }: HttpContext) {
+  private resolveFileType(mimeType?: string): 'image' | 'video' | 'other' {
+    if (!mimeType) return 'image'
+    if (mimeType.startsWith('image/')) return 'image'
+    if (mimeType.startsWith('video/')) return 'video'
+    return 'other'
+  }
+
+  async index({ response, request, logger, auth }: HttpContext) {
     try {
-      const page = request.input('page', 1)
-      const limit = request.input('limit', 20)
-      const categoryId = request.input('categoryId')
+      const page = Number(request.input('page', 1)) || 1
+      const limit = Number(request.input('limit', 20)) || 20
+      const {
+        status,
+        categories,
+        categoryId,
+        subcategoryId,
+        locations,
+        stateId,
+        pricing,
+        minPrice,
+        maxPrice,
+        condition,
+        search,
+        searchQuery,
+        aff,
+        affiliateId,
+        shop,
+        frontPage,
+      } = request.qs()
 
-      const query = Product.query().preload('files').preload('user').orderBy('created_at', 'desc')
+      const isLoggedIn = await auth.check()
+      const user = isLoggedIn ? auth.user! : null
+      const isAdmin = user?.role === 'admin'
 
-      if (categoryId) {
-        query.where('category_id', categoryId)
-      }
-
-      const products = await query.paginate(page, limit)
+      const responseData = await ProductService.fetchProducts({
+        page,
+        limit,
+        filters: {
+          status,
+          categories,
+          categoryId,
+          subcategoryId,
+          locations,
+          stateId,
+          pricing,
+          minPrice,
+          maxPrice,
+          condition,
+          search,
+          searchQuery,
+          affiliateId: affiliateId || aff,
+          shopOnly: shop === 'true' || shop === '1',
+          frontPage: frontPage === 'true' || frontPage === '1',
+        },
+        isAdmin: !!isAdmin,
+      })
 
       logger.info('Products fetched successfully')
       return response.ok({
         success: true,
         message: 'Products fetched successfully',
-        data: products.toJSON(),
+        data: responseData,
       })
     } catch (error) {
+      logger.error(error)
       return response.badRequest(getErrorObject(error))
     }
   }
@@ -37,28 +86,94 @@ export default class ProductsController {
   async store({ auth, request, response, logger }: HttpContext) {
     try {
       await auth.authenticate()
-      const user = auth.user!
+      const authenticatedUser = auth.user!
+
+      // Check if admin is creating product for another user
+      const targetUserId = request.input('userId')
+      let targetUserIdForProduct = authenticatedUser.id
+      let targetUserSubscriptionStatus = authenticatedUser.subscriptionStatus
+      let targetUserSubscriptionId = authenticatedUser.subscriptionId
+
+      if (targetUserId && authenticatedUser.role === 'admin') {
+        const foundUser = await User.findOrFail(targetUserId)
+        targetUserIdForProduct = foundUser.id
+        targetUserSubscriptionStatus = foundUser.subscriptionStatus
+        targetUserSubscriptionId = foundUser.subscriptionId
+      }
+
+      await SubscriptionLifecycleService.processExpiredSubscriptions(targetUserIdForProduct)
+      const refreshedTargetUser = await User.find(targetUserIdForProduct)
+      if (refreshedTargetUser) {
+        targetUserSubscriptionStatus = refreshedTargetUser.subscriptionStatus
+        targetUserSubscriptionId = refreshedTargetUser.subscriptionId
+      }
+
+      const currentProductCount = await Product.query()
+        .where('userId', targetUserIdForProduct)
+        .count('* as total')
+
+      const userPlan =
+        targetUserSubscriptionStatus === 'active' && targetUserSubscriptionId
+          ? await Subscription.query().where('id', targetUserSubscriptionId).preload('plan').first()
+          : null
+
+      const planName = userPlan?.plan?.name || 'FREE'
+      const productLimit =
+        authenticatedUser.role === 'admin' && !targetUserId
+          ? Infinity
+          : SubscriptionLifecycleService.getPostLimit(planName)
+
+      if (Number(currentProductCount[0].$extras.total) >= productLimit) {
+        return response.forbidden({
+          success: false,
+          message: `You have reached your product upload limit (${productLimit}). Please upgrade your subscription to upload more products.`,
+        })
+      }
+
+      const isSubscribed =
+        targetUserSubscriptionStatus === 'active' ||
+        (authenticatedUser.role === 'admin' && !targetUserId)
       const { files, ...payload } = await request.validateUsing(createProductValidator)
 
-      if (!files || !Array.isArray(files)) {
+      const productExists = await Product.query()
+        .where('userId', targetUserIdForProduct)
+        .andWhere('title', payload.title)
+        .andWhere('categoryId', payload.categoryId)
+        .first()
+
+      if (productExists) {
         return response.badRequest({
           success: false,
-          message: 'Product images are required',
+          message: 'You have already created a product with this title in the same category.',
+        })
+      }
+
+      if (!files || !Array.isArray(files) || files.length === 0) {
+        return response.badRequest({
+          success: false,
+          message: 'At least one product image is required',
         })
       }
 
       for (const file of files) {
-        if (file.type === 'image' && file.size > 5 * 1024 * 1024) {
+        if ((file.type === 'video' || file.type?.startsWith('video/')) && !isSubscribed) {
+          return response.forbidden({
+            success: false,
+            message: 'Only subscribed users can upload videos.',
+          })
+        }
+        if ((file.type === 'image' || file.type?.startsWith('image/')) && file.size > 10 * 1024 * 1024) {
           return response.badRequest({
             success: false,
-            message: 'Image file size should not exceed 5MB',
+            message: 'Image file size should not exceed 10MB',
           })
         }
       }
 
       const results = await FilesService.uploadFiles(files)
+      const validResults = results.filter((r) => r.url && r.filename)
 
-      if (!results.length) {
+      if (!validResults.length) {
         return response.badRequest({
           success: false,
           message: 'Failed to upload product images',
@@ -69,19 +184,23 @@ export default class ProductsController {
       try {
         product = await Product.create({
           ...payload,
-          userId: user.id,
+          subcategoryId: payload.subcategoryId || null,
+          address: payload.address || '',
+          currency: payload.currency || 'NGN',
+          userId: targetUserIdForProduct,
           views: 0,
           countryId: NIGERIA_COUNTRY_ID,
           availability: 'available',
-          negotiable: payload.negotiable ?? true,
+          negotiable: payload.negotiable ?? false,
           quantity: payload.quantity ?? 1,
-          status: 'pending',
+          status: authenticatedUser.role === 'admin' ? 'published' : 'pending',
+          defaultImageUrl: validResults[0].url,
         })
 
-        const uploadedFiles = results.map(({ filename, url, metaData }, index) => ({
+        const uploadedFiles = validResults.map(({ filename, url, metaData }, index) => ({
           fileName: filename,
           fileUrl: url,
-          fileType: metaData.type,
+          fileType: this.resolveFileType(metaData.type),
           productId: product!.id,
           meta: JSON.stringify({
             ...metaData,
@@ -94,15 +213,22 @@ export default class ProductsController {
             await FilesService.createProductFile(fileInfo as ProductFile)
           }
         } catch (error) {
-          // If file saving fails, delete the product and return error
           if (product) {
-            console.log('Deleting product due to file save error:', product.id)
             await product.delete()
           }
           return response.badRequest(getErrorObject(error))
         }
 
         await product.load('files')
+        await product.load('category')
+        if (product.subcategoryId) {
+          await product.load('subcategory')
+        }
+        await product.load('state')
+        if (product.cityId) {
+          await product.load('city')
+        }
+        await product.load('user')
 
         logger.info('Product created successfully')
         return response.created({
@@ -121,21 +247,40 @@ export default class ProductsController {
     }
   }
 
-  async show({ logger, response, params }: HttpContext) {
+  async show({ logger, response, params, auth }: HttpContext) {
     try {
+      let user = auth?.user
+      try {
+        user = await auth.authenticate()
+      } catch {}
+
       const product = await Product.query()
         .where('id', params.id)
         .preload('files')
         .preload('user')
+        .preload('category')
+        .preload('subcategory')
+        .preload('state')
+        .preload('city')
         .firstOrFail()
 
-      await product.merge({ views: product.views + 1 }).save()
+      if (product.status === 'published' && product.userId !== user?.id) {
+        await product.merge({ views: (product.views || 0) + 1 }).save()
+      }
+
+      const serialized = product.toJSON()
+      const data = {
+        ...serialized,
+        defaultImageUrl:
+          serialized.defaultImageUrl || serialized.files?.[0]?.fileUrl || null,
+        subCategoryId: serialized.subcategoryId,
+      }
 
       logger.info('Product fetched successfully')
       return response.ok({
         success: true,
         message: 'Product fetched successfully',
-        data: product,
+        data,
       })
     } catch (error) {
       return response.badRequest(getErrorObject(error))
@@ -145,27 +290,36 @@ export default class ProductsController {
   async update({ auth, logger, response, request, params }: HttpContext) {
     try {
       await auth.authenticate()
+      const user = auth.user!
       const product = await Product.findOrFail(params.id)
 
-      // Check if user owns the product
-      if (product.userId !== auth.user!.id) {
+      // Allow product owner or admin
+      if (product.userId !== user.id && user.role !== 'admin') {
         return response.forbidden({
           success: false,
           message: 'Unauthorized to update this product',
         })
       }
 
-      const { files, ...payload } = await request.validateUsing(updateProductValidator)
+      const isSubscribed = user.subscriptionStatus === 'active' || user.role === 'admin'
+      const { files, removedImages, ...payload } =
+        await request.validateUsing(updateProductValidator)
 
       const existingFiles = await product.related('files').query()
       const newFiles: MultipartFile[] = []
 
       if (files && Array.isArray(files)) {
         for (const file of files) {
-          if (file.type?.startsWith('image/') && file.size > 5 * 1024 * 1024) {
+          if ((file.type === 'video' || file.type?.startsWith('video/')) && !isSubscribed) {
+            return response.forbidden({
+              success: false,
+              message: 'Only subscribed users can upload videos.',
+            })
+          }
+          if ((file.type === 'image' || file.type?.startsWith('image/')) && file.size > 10 * 1024 * 1024) {
             return response.badRequest({
               success: false,
-              message: 'Image file size should not exceed 5MB',
+              message: 'Image file size should not exceed 10MB',
             })
           }
 
@@ -173,34 +327,96 @@ export default class ProductsController {
             (existingFile) => existingFile.fileName === file.clientName
           )
 
-          // If the file does not exist, add it to the newFiles array
           if (!fileExists) {
             newFiles.push(file)
           }
         }
 
-        // Upload only new files
         if (newFiles.length > 0) {
           const results = await FilesService.uploadFiles(newFiles)
+          const validResults = results.filter((r) => r.url && r.filename)
 
-          const uploadedFiles = results.map(({ filename, url, metaData }) => ({
+          const uploadedFiles = validResults.map(({ filename, url, metaData }) => ({
             fileName: filename,
             fileUrl: url,
-            fileType: metaData.type,
+            fileType: this.resolveFileType(metaData.type),
             productId: product.id,
             meta: JSON.stringify(metaData),
           }))
 
-          // Save new files to the database
-          await Promise.all(
-            uploadedFiles.map((fileInfo) => FilesService.createProductFile(fileInfo as ProductFile))
-          )
+          for (const fileInfo of uploadedFiles) {
+            await FilesService.createProductFile(fileInfo as ProductFile)
+          }
+
+          if (validResults.length > 0 && !product.defaultImageUrl) {
+            product.defaultImageUrl = validResults[0].url
+          }
         }
       }
 
-      // Update product
-      await product.merge(payload).save()
+      // Handle removed images (from array or JSON string)
+      let imagesToRemove: string[] = []
+      if (Array.isArray(removedImages)) {
+        imagesToRemove = removedImages
+      } else {
+        const rawRemoved = request.input('removedImages')
+        if (typeof rawRemoved === 'string') {
+          try {
+            const parsed = JSON.parse(rawRemoved)
+            if (Array.isArray(parsed)) {
+              imagesToRemove = parsed
+            }
+          } catch {}
+        }
+      }
+
+      if (imagesToRemove.length > 0) {
+        for (const imageId of imagesToRemove) {
+          const imageToDelete = await ProductFile.find(imageId)
+          if (imageToDelete && imageToDelete.productId === product.id) {
+            try {
+              await aws.deleteFile(imageToDelete.fileName)
+            } catch (err) {
+              logger.warn({ err }, 'Could not delete product file from storage')
+            }
+            await imageToDelete.delete()
+          }
+        }
+      }
+
+      await product
+        .merge({
+          ...payload,
+          subcategoryId:
+            payload.subcategoryId !== undefined
+              ? payload.subcategoryId || null
+              : product.subcategoryId,
+        })
+        .save()
+
       await product.load('files')
+      if (product.files.length > 0) {
+        const currentDefaultStillExists = product.files.some(
+          (f) => f.fileUrl === product.defaultImageUrl
+        )
+        if (!currentDefaultStillExists) {
+          product.defaultImageUrl = product.files[0].fileUrl
+          await product.save()
+        }
+      } else {
+        product.defaultImageUrl = null
+        await product.save()
+      }
+
+      await product.load('category')
+      if (product.subcategoryId) {
+        await product.load('subcategory')
+      }
+      await product.load('state')
+      if (product.cityId) {
+        await product.load('city')
+      }
+      await product.load('user')
 
       logger.info('Product updated successfully')
       return response.ok({
@@ -219,36 +435,134 @@ export default class ProductsController {
       await auth.authenticate()
       const user = auth.user!
 
-      const page = request.input('page', 1)
-      const limit = request.input('limit', 10)
-      const status = request.input('status')
+      const page = Number(request.input('page', 1)) || 1
+      const limit = Number(request.input('limit', 12)) || 12
+      const { status, categories, locations, pricing, condition, search } = request.qs()
 
-      const query = Product.query()
-        .where('user_id', user.id)
+      const normalizedStatus = status?.toString().trim().toLowerCase()
+      const effectiveStatus =
+        normalizedStatus && normalizedStatus !== 'all' ? normalizedStatus : null
+
+      const products = await Product.query()
+        .where('userId', user.id)
+        .if(effectiveStatus, (query) => {
+          if (effectiveStatus === 'sold') {
+            query.where('availability', 'sold')
+          } else {
+            query.where('status', effectiveStatus!)
+            query.where('availability', '!=', 'sold')
+          }
+        })
+        .if(search, (query) => {
+          query.where((builder) => {
+            builder.where('title', 'ilike', `%${search}%`)
+            builder.orWhere('brand', 'ilike', `%${search}%`)
+            builder.orWhere('model', 'ilike', `%${search}%`)
+          })
+        })
+        .if(condition && condition !== 'all', (query) => {
+          query.where('condition', condition)
+        })
+        .if(categories, (query) => {
+          try {
+            const parsed = JSON.parse(categories)
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              query.whereIn('categoryId', parsed)
+            }
+          } catch {}
+        })
+        .if(locations, (query) => {
+          try {
+            const parsed = JSON.parse(locations)
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              query.whereIn('stateId', parsed)
+            }
+          } catch {}
+        })
+        .if(pricing, (query) => {
+          try {
+            const parsedPricing = JSON.parse(pricing)
+            const pricingArray = Array.isArray(parsedPricing) ? parsedPricing : [parsedPricing]
+            pricingArray.forEach((priceFilter) => {
+              if (typeof priceFilter !== 'string') return
+              const match = priceFilter.match(/(\d+)([+-])/)
+              if (match) {
+                const [, priceValue, operator] = match
+                const price = parseInt(priceValue, 10)
+                if (operator === '+') {
+                  query.where('price', '>=', price)
+                } else if (operator === '-') {
+                  query.where('price', '<=', price)
+                }
+              }
+            })
+          } catch {}
+        })
         .preload('files')
+        .preload('category')
+        .preload('subcategory')
+        .preload('state')
+        .preload('city')
         .orderBy('created_at', 'desc')
+        .paginate(page, limit)
 
-      if (status) {
-        query.where('status', status)
-      }
+      const serialized = products.toJSON() as { data: any[]; meta: any }
+      const data = serialized.data.map((item) => {
+        const product = typeof item.toJSON === 'function' ? item.toJSON() : item
+        return {
+          ...product,
+          defaultImageUrl:
+            product.defaultImageUrl || product.files?.[0]?.fileUrl || null,
+          subCategoryId: product.subcategoryId,
+        }
+      })
 
-      const products = await query.paginate(page, limit)
-
-      const statusCounts = await db
-        .from('products')
-        .select('status')
-        .count('* as total')
-        .where('user_id', user.id)
-        .groupBy('status')
-
-      logger.info('Products fetched successfully')
+      logger.info('User products fetched successfully')
       return response.ok({
         success: true,
         message: 'Products fetched successfully',
         data: {
-          products: products.toJSON(),
-          statusCounts,
+          data,
+          meta: serialized.meta,
         },
+      })
+    } catch (error) {
+      return response.badRequest(getErrorObject(error))
+    }
+  }
+
+  async updateProductStatus({ auth, bouncer, logger, response, request, params }: HttpContext) {
+    try {
+      await auth.authenticate()
+      await bouncer.with('UserPolicy').authorize('isAdmin')
+
+      const { status, reason } = await vine
+        .compile(
+          vine.object({
+            status: vine.enum(['published', 'rejected', 'closed', 'pending', 'draft']),
+            reason: vine.string().optional().requiredWhen('status', '=', 'rejected'),
+          })
+        )
+        .validate(request.body())
+
+      const product = await Product.findOrFail(params.id)
+      const productMeta = product.meta ? JSON.parse(product.meta) : {}
+
+      await product
+        .merge({
+          status,
+          meta: JSON.stringify({
+            ...productMeta,
+            rejectedReason: status === 'rejected' ? reason : undefined,
+          }),
+        })
+        .save()
+
+      logger.info('Product status updated successfully')
+      return response.ok({
+        success: true,
+        message: 'Product status updated successfully',
+        data: product,
       })
     } catch (error) {
       return response.badRequest(getErrorObject(error))
@@ -258,19 +572,26 @@ export default class ProductsController {
   async destroy({ auth, logger, response, params }: HttpContext) {
     try {
       await auth.authenticate()
+      const user = auth.user!
       const product = await Product.findOrFail(params.id)
 
-      // Check if user owns the product
-      if (product.userId !== auth.user!.id) {
+      // Allow product owner or admin
+      if (product.userId !== user.id && user.role !== 'admin') {
         return response.forbidden({
           success: false,
           message: 'Unauthorized to delete this product',
         })
       }
 
-      // Delete associated files
       const files = await product.related('files').query()
-      await Promise.all(files.map((file) => FilesService.deleteProductFile(file.fileName)))
+      for (const file of files) {
+        try {
+          await FilesService.deleteProductFile(file.id)
+        } catch (err) {
+          logger.warn({ err, fileId: file.id }, 'Failed to delete product file')
+          await file.delete()
+        }
+      }
 
       await product.delete()
 

@@ -12,10 +12,12 @@ export type TransactionType =
   | 'wallet:debit'
   | 'inspection'
   | 'property_purchase'
+  | 'product_purchase'
+  | 'co_investment'
   | 'loan_repayment'
   | 'affiliate'
 
-export type PlanName = 'FREE' | 'GOLD' | 'PLATINUM' | 'SILVER' | 'UNLIMITED'
+export type PlanName = 'FREE' | 'GOLD' | 'SILVER' | 'BRONZE' | 'PLATINUM' | 'UNLIMITED'
 
 export interface PaystackVerifyTransactionResponse {
   id: number
@@ -349,6 +351,8 @@ export enum TRANSACTION_TYPE_ENUM {
   PROPERTY_INSPECTION = 'PROPERTY_INSPECTION',
   LOAN_REPAYMENT = 'LOAN_REPAYMENT',
   PROPERTY_PURCHASE = 'PROPERTY_PURCHASE',
+  PRODUCT_PURCHASE = 'PRODUCT_PURCHASE',
+  ESCROW_RELEASE = 'ESCROW_RELEASE',
   AFFILIATE = 'AFFILIATE',
   REFUND = 'REFUND',
 }

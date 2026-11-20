@@ -10,7 +10,7 @@ import logger from '@adonisjs/core/services/logger'
 export default class UserService {
   static async verifyEmail(user: User) {
     const otp = customAlphabet(RANDOM_OTP_NUMBERS, OTP_LENGTH)()
-    const expiresAt = DateTime.now().plus({ minutes: FIXED_TIME_VALUES.TWENTY_MINUTES })
+    const expiresAt = DateTime.now().plus({ seconds: FIXED_TIME_VALUES.TWENTY_MINUTES })
 
     const existingOtp = await Otp.findBy('userId', user.id)
 
