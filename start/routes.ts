@@ -7,31 +7,32 @@
 |
 */
 
-import AuthController from '#controllers/auth'
 import router from '@adonisjs/core/services/router'
 import { middleware } from './kernel.js'
-import UsersController from '#controllers/users_controller'
-import SocialAuthController from '#controllers/social_auths_controller'
-import CountriesController from '#controllers/countries_controller'
-import PropertiesController from '#controllers/properties_controller'
-import CategoriesController from '#controllers/categories_controller'
-import PaymentsController from '#controllers/payments_controller'
-import PlansContoller from '#controllers/plans_controller'
-import TransactionsController from '#controllers/transactions_controller'
-import StatesController from '#controllers/states_controller'
-import LoansController from '#controllers/loan_controller'
-import ProductsController from '#controllers/products_controller'
-import AffiliatesController from '#controllers/affiliates_controller'
-import CitiesController from '#controllers/cities_controller'
-import SubscriptionsController from '#controllers/subscriptions_controller'
-import AdminController from '#controllers/admin_controller'
-import InvoicesController from '#controllers/invoices_controller'
-import SettingsController from '#controllers/settings_controller'
-import InspectionDetailsController from '#controllers/inspection_details_controller'
-import ContactController from '#controllers/contact_controller'
-import NewsletterController from '#controllers/newsletter_controller'
-import OrdersController from '#controllers/orders_controller'
-import CoInvestmentsController from '#controllers/co_investments_controller'
+
+const AuthController = () => import('#controllers/auth')
+const UsersController = () => import('#controllers/users_controller')
+const SocialAuthController = () => import('#controllers/social_auths_controller')
+const CountriesController = () => import('#controllers/countries_controller')
+const PropertiesController = () => import('#controllers/properties_controller')
+const CategoriesController = () => import('#controllers/categories_controller')
+const PaymentsController = () => import('#controllers/payments_controller')
+const PlansContoller = () => import('#controllers/plans_controller')
+const TransactionsController = () => import('#controllers/transactions_controller')
+const StatesController = () => import('#controllers/states_controller')
+const LoansController = () => import('#controllers/loan_controller')
+const ProductsController = () => import('#controllers/products_controller')
+const AffiliatesController = () => import('#controllers/affiliates_controller')
+const CitiesController = () => import('#controllers/cities_controller')
+const SubscriptionsController = () => import('#controllers/subscriptions_controller')
+const AdminController = () => import('#controllers/admin_controller')
+const InvoicesController = () => import('#controllers/invoices_controller')
+const SettingsController = () => import('#controllers/settings_controller')
+const InspectionDetailsController = () => import('#controllers/inspection_details_controller')
+const ContactController = () => import('#controllers/contact_controller')
+const NewsletterController = () => import('#controllers/newsletter_controller')
+const OrdersController = () => import('#controllers/orders_controller')
+const CoInvestmentsController = () => import('#controllers/co_investments_controller')
 
 router.get('/', async () => {
   return {

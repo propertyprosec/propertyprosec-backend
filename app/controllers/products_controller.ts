@@ -1,5 +1,6 @@
 import { getErrorObject } from '#helpers/error'
-import { mergeJsonMeta } from '#helpers/general'
+import { mergeJsonMeta, parseJsonObject } from '#helpers/general'
+import { buildFileMetaWithCaption, updateExistingFilesCaptions } from '#helpers/file'
 import Product from '#models/product'
 import Subscription from '#models/subscription'
 import User from '#models/user'
@@ -134,7 +135,9 @@ export default class ProductsController {
       const isSubscribed =
         targetUserSubscriptionStatus === 'active' ||
         (authenticatedUser.role === 'admin' && !targetUserId)
-      const { files, ...payload } = await request.validateUsing(createProductValidator)
+      const { files, fileCaptions, existingFileCaptions: _, ...payload } =
+        await request.validateUsing(createProductValidator)
+      const fileCaptionsMap = parseJsonObject(fileCaptions)
 
       const productExists = await Product.query()
         .where('userId', targetUserIdForProduct)
@@ -149,10 +152,10 @@ export default class ProductsController {
         })
       }
 
-      if (!files || !Array.isArray(files) || files.length === 0) {
+      if (!files || !Array.isArray(files) || files.length < 2) {
         return response.badRequest({
           success: false,
-          message: 'At least one product image is required',
+          message: 'At least 2 product images or videos are required',
         })
       }
 
@@ -174,10 +177,10 @@ export default class ProductsController {
       const results = await FilesService.uploadFiles(files)
       const validResults = results.filter((r) => r.url && r.filename)
 
-      if (!validResults.length) {
+      if (validResults.length < 2) {
         return response.badRequest({
           success: false,
-          message: 'Failed to upload product images',
+          message: 'Failed to upload at least 2 product images or videos',
         })
       }
 
@@ -204,8 +207,7 @@ export default class ProductsController {
           fileUrl: url,
           fileType: this.resolveFileType(metaData.type),
           productId: product!.id,
-          meta: JSON.stringify({
-            ...metaData,
+          meta: buildFileMetaWithCaption(metaData, fileCaptionsMap, {
             isMain: index === 0,
           }),
         }))
@@ -304,8 +306,15 @@ export default class ProductsController {
       }
 
       const isSubscribed = user.subscriptionStatus === 'active' || user.role === 'admin'
-      const { files, removedImages, meta: incomingMeta, ...payload } =
-        await request.validateUsing(updateProductValidator)
+      const {
+        files,
+        removedImages,
+        meta: incomingMeta,
+        fileCaptions,
+        existingFileCaptions,
+        ...payload
+      } = await request.validateUsing(updateProductValidator)
+      const fileCaptionsMap = parseJsonObject(fileCaptions)
 
       const existingFiles = await product.related('files').query()
       const newFiles: MultipartFile[] = []
@@ -333,27 +342,6 @@ export default class ProductsController {
             newFiles.push(file)
           }
         }
-
-        if (newFiles.length > 0) {
-          const results = await FilesService.uploadFiles(newFiles)
-          const validResults = results.filter((r) => r.url && r.filename)
-
-          const uploadedFiles = validResults.map(({ filename, url, metaData }) => ({
-            fileName: filename,
-            fileUrl: url,
-            fileType: this.resolveFileType(metaData.type),
-            productId: product.id,
-            meta: JSON.stringify(metaData),
-          }))
-
-          for (const fileInfo of uploadedFiles) {
-            await FilesService.createProductFile(fileInfo as ProductFile)
-          }
-
-          if (validResults.length > 0 && !product.defaultImageUrl) {
-            product.defaultImageUrl = validResults[0].url
-          }
-        }
       }
 
       // Handle removed images (from array or JSON string)
@@ -369,6 +357,40 @@ export default class ProductsController {
               imagesToRemove = parsed
             }
           } catch {}
+        }
+      }
+
+      const isMediaOrFullEdit =
+        files !== undefined || imagesToRemove.length > 0 || payload.title !== undefined
+      if (isMediaOrFullEdit) {
+        const removableCount = existingFiles.filter((f) => imagesToRemove.includes(f.id)).length
+        const projectedMediaCount = existingFiles.length - removableCount + newFiles.length
+        if (projectedMediaCount < 2) {
+          return response.badRequest({
+            success: false,
+            message: 'A product must have at least 2 images or videos',
+          })
+        }
+      }
+
+      if (newFiles.length > 0) {
+        const results = await FilesService.uploadFiles(newFiles)
+        const validResults = results.filter((r) => r.url && r.filename)
+
+        const uploadedFiles = validResults.map(({ filename, url, metaData }) => ({
+          fileName: filename,
+          fileUrl: url,
+          fileType: this.resolveFileType(metaData.type),
+          productId: product.id,
+          meta: buildFileMetaWithCaption(metaData, fileCaptionsMap),
+        }))
+
+        for (const fileInfo of uploadedFiles) {
+          await FilesService.createProductFile(fileInfo as ProductFile)
+        }
+
+        if (validResults.length > 0 && !product.defaultImageUrl) {
+          product.defaultImageUrl = validResults[0].url
         }
       }
 
@@ -400,6 +422,7 @@ export default class ProductsController {
         .save()
 
       await product.load('files')
+      await updateExistingFilesCaptions(product.files, existingFileCaptions)
       if (product.files.length > 0) {
         const currentDefaultStillExists = product.files.some(
           (f) => f.fileUrl === product.defaultImageUrl

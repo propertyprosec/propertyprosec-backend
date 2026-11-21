@@ -20,6 +20,8 @@ export const createProductValidator = vine.compile(
     model: vine.string().maxLength(100).optional(),
     specifications: vine.string().optional(),
     meta: vine.string().optional(),
+    fileCaptions: vine.string().optional(),
+    existingFileCaptions: vine.string().optional(),
 
     // Inventory
     negotiable: vine.boolean().optional(),
@@ -50,12 +52,14 @@ export const createProductValidator = vine.compile(
       })
       .optional(),
 
-    files: vine.array(
-      vine.file({
-        size: '20mb',
-        extnames: [...ACCEPTED_IMAGE_TYPES, ...ACCEPTED_VIDEO_TYPES],
-      })
-    ),
+    files: vine
+      .array(
+        vine.file({
+          size: '20mb',
+          extnames: [...ACCEPTED_IMAGE_TYPES, ...ACCEPTED_VIDEO_TYPES],
+        })
+      )
+      .minLength(2),
   })
 )
 
@@ -75,6 +79,8 @@ export const updateProductValidator = vine.compile(
     model: vine.string().maxLength(100).optional(),
     specifications: vine.string().optional(),
     meta: vine.string().optional(),
+    fileCaptions: vine.string().optional(),
+    existingFileCaptions: vine.string().optional(),
 
     // Inventory
     negotiable: vine.boolean().optional(),

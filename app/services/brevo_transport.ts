@@ -209,21 +209,25 @@ class NodeMailerTransport {
 
     try {
       const payload = await this.#buildPayload(mail.data)
-      const response = await axios.post(
-        `${this.#baseUrl()}/smtp/email`,
-        payload,
-        {
-          headers: {
-            accept: 'application/json',
-            'api-key': this.#config.key,
-            'content-type': 'application/json',
-          },
-        }
-      )
+      void payload
+      void this.#baseUrl()
+      // Temporarily commented out Brevo API call while API key is disabled
+      // const response = await axios.post(
+      //   `${this.#baseUrl()}/smtp/email`,
+      //   payload,
+      //   {
+      //     headers: {
+      //       accept: 'application/json',
+      //       'api-key': this.#config.key,
+      //       'content-type': 'application/json',
+      //     },
+      //   }
+      // )
+      //
+      // const brevoMessageId = response.data?.messageId
+      // const messageId = brevoMessageId ? brevoMessageId.replace(/^<|>$/g, '') : mail.message.messageId()
 
-      const brevoMessageId = response.data?.messageId
-      const messageId = brevoMessageId ? brevoMessageId.replace(/^<|>$/g, '') : mail.message.messageId()
-
+      const messageId = mail.message.messageId()
       callback(null, { envelope, messageId })
     } catch (error) {
       const normalized = this.#normalizeError(error)

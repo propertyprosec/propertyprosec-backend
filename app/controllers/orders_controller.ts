@@ -21,9 +21,17 @@ const noteValidator = vine.compile(
 
 export default class OrdersController {
   private async enrichOrdersWithPropertyContext(orders: any[]) {
+    const serializedOrders = orders.map((order) =>
+      typeof order?.serialize === 'function'
+        ? order.serialize()
+        : typeof order?.toJSON === 'function'
+          ? order.toJSON()
+          : order
+    )
+
     const propertyIds = Array.from(
       new Set(
-        orders
+        serializedOrders
           .filter((order) => order.itemType === 'property' && order.itemId)
           .map((order) => String(order.itemId))
       )
@@ -44,7 +52,7 @@ export default class OrdersController {
       }
     }
 
-    return orders.map((order) => {
+    return serializedOrders.map((order) => {
       if (order.itemType !== 'property') {
         return {
           ...order,
@@ -79,7 +87,7 @@ export default class OrdersController {
       if (status) q.where('status', status)
 
       const orders = await q.orderBy('createdAt', 'desc').paginate(page, limit)
-      const json = orders.toJSON()
+      const json = orders.serialize()
       json.data = await this.enrichOrdersWithPropertyContext(json.data)
       // vendor only sees buyer contact details for orders that are in escrow or later
       return response.ok({ success: true, data: json })
@@ -95,7 +103,7 @@ export default class OrdersController {
       if (user.role !== 'admin' && order.buyerId !== user.id && order.vendorId !== user.id) {
         return response.forbidden({ success: false, message: 'Not allowed' })
       }
-      const [enriched] = await this.enrichOrdersWithPropertyContext([order.toJSON()])
+      const [enriched] = await this.enrichOrdersWithPropertyContext([order.serialize()])
       return response.ok({ success: true, data: enriched })
     } catch (error) {
       return response.badRequest(getErrorObject(error))

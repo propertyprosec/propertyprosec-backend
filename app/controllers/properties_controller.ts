@@ -1,5 +1,6 @@
 import { getErrorObject } from '#helpers/error'
-import { mergeJsonMeta } from '#helpers/general'
+import { mergeJsonMeta, parseJsonObject } from '#helpers/general'
+import { buildFileMetaWithCaption, updateExistingFilesCaptions } from '#helpers/file'
 import Property from '#models/property'
 import { createPropertyValidator, updatePropertyValidator } from '#validators/property'
 import type { HttpContext } from '@adonisjs/core/http'
@@ -104,7 +105,9 @@ export default class PropertiesController {
       }
 
       const isSubscribed = targetUserSubscriptionStatus === 'active'
-      const { files, ...payload } = await request.validateUsing(createPropertyValidator)
+      const { files, fileCaptions, existingFileCaptions: _, ...payload } =
+        await request.validateUsing(createPropertyValidator)
+      const fileCaptionsMap = parseJsonObject(fileCaptions)
 
       const propertyExists = await Property.query()
         .where('userId', targetUserIdForProperty)
@@ -120,6 +123,13 @@ export default class PropertiesController {
       }
 
       if (files && Array.isArray(files)) {
+        if (files.length < 2) {
+          return response.badRequest({
+            success: false,
+            message: 'At least 2 property images or videos are required',
+          })
+        }
+
         for (const file of files) {
           if (file.type?.startsWith('video/') && !isSubscribed) {
             return response.forbidden({
@@ -136,11 +146,12 @@ export default class PropertiesController {
         }
 
         const results = await FilesService.uploadFiles(files)
+        const validResults = results.filter((r) => r.url && r.filename)
 
-        if (!results.length) {
+        if (validResults.length < 2) {
           return response.badRequest({
             success: false,
-            message: 'Failed to upload one or more property images',
+            message: 'Failed to upload at least 2 property images or videos',
           })
         }
 
@@ -158,10 +169,10 @@ export default class PropertiesController {
             availability: 'available',
             views: 0,
             countryId: NIGERIA_COUNTRY_ID,
-            defaultImageUrl: results[0].url,
+            defaultImageUrl: validResults[0].url,
           })
 
-          const uploadedFiles = results.map(({ filename, url, metaData }) => {
+          const uploadedFiles = validResults.map(({ filename, url, metaData }) => {
             let fileType: 'image' | 'video' | 'other' = 'other'
             if (metaData.type.startsWith('image/')) {
               fileType = 'image'
@@ -173,7 +184,7 @@ export default class PropertiesController {
               fileUrl: url,
               fileType,
               propertyId: property?.id,
-              meta: JSON.stringify(metaData),
+              meta: buildFileMetaWithCaption(metaData, fileCaptionsMap),
             }
           })
 
@@ -295,6 +306,7 @@ export default class PropertiesController {
       }
 
       const existingFiles = await property.related('files').query()
+      const fileCaptionsMap = parseJsonObject(payload.fileCaptions)
 
       const newFiles: MultipartFile[] = []
 
@@ -321,38 +333,48 @@ export default class PropertiesController {
             newFiles.push(file)
           }
         }
+      }
 
-        if (newFiles.length > 0) {
-          const results = await FilesService.uploadFiles(newFiles)
+      const removedIds = Array.isArray(payload.removedImages) ? payload.removedImages : []
+      const removableExistingCount = existingFiles.filter((f) => removedIds.includes(f.id)).length
+      const projectedMediaCount = existingFiles.length - removableExistingCount + newFiles.length
+      if (projectedMediaCount < 2) {
+        return response.badRequest({
+          success: false,
+          message: 'A property must have at least 2 images or videos',
+        })
+      }
 
-          const uploadedFiles: any = []
+      if (newFiles.length > 0) {
+        const results = await FilesService.uploadFiles(newFiles)
+        const validResults = results.filter((r) => r.url && r.filename)
 
-          results.forEach(({ filename, url, metaData }) => {
-            if (!url || !filename) return
-            let fileType: 'image' | 'video' | 'other' = 'other'
-            if (metaData.type.startsWith('image/')) {
-              fileType = 'image'
-            } else if (metaData.type.startsWith('video/')) {
-              fileType = 'video'
-            }
-            uploadedFiles.push({
-              fileName: filename,
-              fileUrl: url,
-              fileType,
-              propertyId: property.id,
-              meta: JSON.stringify(metaData),
-            })
+        const uploadedFiles: any = []
+
+        validResults.forEach(({ filename, url, metaData }) => {
+          let fileType: 'image' | 'video' | 'other' = 'other'
+          if (metaData.type.startsWith('image/')) {
+            fileType = 'image'
+          } else if (metaData.type.startsWith('video/')) {
+            fileType = 'video'
+          }
+          uploadedFiles.push({
+            fileName: filename,
+            fileUrl: url,
+            fileType,
+            propertyId: property.id,
+            meta: buildFileMetaWithCaption(metaData, fileCaptionsMap),
           })
+        })
 
-          if (uploadedFiles.length > 0) {
-            for (const fileInfo of uploadedFiles) {
-              await FilesService.createPropertyFile(fileInfo as PropertyFile)
-            }
+        if (uploadedFiles.length > 0) {
+          for (const fileInfo of uploadedFiles) {
+            await FilesService.createPropertyFile(fileInfo as PropertyFile)
           }
+        }
 
-          if (results.length > 0) {
-            property.defaultImageUrl = results[0].url
-          }
+        if (validResults.length > 0 && !property.defaultImageUrl) {
+          property.defaultImageUrl = validResults[0].url
         }
       }
 
@@ -370,6 +392,8 @@ export default class PropertiesController {
       }
 
       const remainingFiles = await property.related('files').query().orderBy('created_at', 'asc')
+      await updateExistingFilesCaptions(remainingFiles, payload.existingFileCaptions)
+
       const defaultFileStillExists = remainingFiles.some(
         (file) => file.fileUrl === property.defaultImageUrl
       )
@@ -378,7 +402,14 @@ export default class PropertiesController {
         property.defaultImageUrl = firstImage ? firstImage.fileUrl : undefined
       }
 
-      const { files: _, removedImages: __, meta: incomingMeta, ...restPayload } = payload
+      const {
+        files: _,
+        removedImages: __,
+        meta: incomingMeta,
+        fileCaptions: ___,
+        existingFileCaptions: ____,
+        ...restPayload
+      } = payload
       if (property.status === 'rejected' && user.role !== 'admin') {
         property.status = 'draft'
       }

@@ -426,13 +426,6 @@ export default class UsersController {
       await auth.authenticate()
       const user = auth.user!
 
-      if (user.role !== 'buyer') {
-        return response.forbidden({
-          success: false,
-          message: 'Only buyers can access this resource',
-        })
-      }
-
       const page = request.input('page', 1)
       const perPage = request.input('per_page', 20)
       const sortBy = request.input('sort_by', 'created_at')

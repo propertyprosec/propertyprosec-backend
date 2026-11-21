@@ -18,6 +18,8 @@ export const createPropertyValidator = vine.compile(
     street: vine.string(),
     append: vine.string().maxLength(50).optional(),
     meta: vine.string().optional(),
+    fileCaptions: vine.string().optional(),
+    existingFileCaptions: vine.string().optional(),
 
     stateId: vine.string().exists(async (db, value) => {
       const state = await db.from('states').where('id', value).first()
@@ -31,12 +33,14 @@ export const createPropertyValidator = vine.compile(
       const category = await db.from('categories').where('id', value).first()
       return !!category
     }),
-    files: vine.array(
-      vine.file({
-        size: '20mb',
-        extnames: [...ACCEPTED_IMAGE_TYPES, ...ACCEPTED_VIDEO_TYPES],
-      })
-    ),
+    files: vine
+      .array(
+        vine.file({
+          size: '20mb',
+          extnames: [...ACCEPTED_IMAGE_TYPES, ...ACCEPTED_VIDEO_TYPES],
+        })
+      )
+      .minLength(2),
   })
 )
 
@@ -55,6 +59,8 @@ export const updatePropertyValidator = vine.compile(
       street: vine.string(),
       append: vine.string().maxLength(50).optional(),
       meta: vine.string().optional(),
+      fileCaptions: vine.string().optional(),
+      existingFileCaptions: vine.string().optional(),
 
       stateId: vine.string().exists(async (db, value) => {
         const state = await db.from('states').where('id', value).first()

@@ -437,6 +437,7 @@ export default class TransactionsController {
       const amountInNaira = koboToNaira(paystackResponse.amount) || 0
 
       const payment = await Payment.query().where('reference', paymentRef).first()
+      const storedPaymentMeta = parseJsonObject(payment?.providerResponse)
 
       if (payment) {
         payment.status = 'SUCCESS'
@@ -444,18 +445,63 @@ export default class TransactionsController {
         await payment.save()
       }
 
+      const rawPaystackMeta = paystackResponse.metadata as unknown
+      const parsedPaystackMeta =
+        typeof rawPaystackMeta === 'string'
+          ? parseJsonObject(rawPaystackMeta)
+          : rawPaystackMeta && typeof rawPaystackMeta === 'object'
+            ? (rawPaystackMeta as Record<string, any>)
+            : {}
+
+      const fallbackStoredMeta = storedPaymentMeta?.type
+        ? storedPaymentMeta
+        : typeof storedPaymentMeta?.metadata === 'string'
+          ? parseJsonObject(storedPaymentMeta.metadata)
+          : storedPaymentMeta?.metadata && typeof storedPaymentMeta.metadata === 'object'
+            ? storedPaymentMeta.metadata
+            : {}
+
+      const meta = (
+        Object.keys(parsedPaystackMeta).length > 0 ? parsedPaystackMeta : fallbackStoredMeta
+      ) as PaystackMetadata
+
       const existingTransaction = await Transaction.query().where('reference', paymentRef).first()
 
       if (existingTransaction) {
+        if (existingTransaction.type === 'property_purchase') {
+          const propertyId = meta?.propertyId || existingTransaction.transactionTypeId
+          if (propertyId) {
+            const property = await Property.query().where('id', propertyId).first()
+            const buyer =
+              existingTransaction.userId === user.id
+                ? user
+                : await User.find(existingTransaction.userId)
+            if (property && buyer) {
+              await this.ensurePropertyPurchaseAndOrder({
+                user: buyer,
+                property,
+                amountInNaira: Number(existingTransaction.amount) || amountInNaira,
+                reference: existingTransaction.reference,
+                currency: existingTransaction.currency || meta?.currency || 'NGN',
+                meta,
+              })
+            }
+          }
+        }
+
         return response.ok({
           success: true,
           message: 'Transaction already processed',
-          data: existingTransaction,
+          data: {
+            ...existingTransaction.toJSON(),
+            type: existingTransaction.type,
+            metadata: {
+              ...(meta || {}),
+              type: existingTransaction.type,
+            },
+          },
         })
       }
-
-      // Get metadata from Paystack response
-      const meta = paystackResponse.metadata
 
       if (!meta || !meta.type) {
         return response.badRequest({
@@ -495,7 +541,8 @@ export default class TransactionsController {
             payment,
             paymentRef,
             paystackResponse,
-            meta
+            meta,
+            logger
           )
           break
         case 'product_purchase':
@@ -539,6 +586,10 @@ export default class TransactionsController {
         success: true,
         data: {
           ...paystackResponse,
+          metadata: {
+            ...meta,
+            type: meta.type,
+          },
           transactionData,
           type: meta.type,
         },
@@ -642,19 +693,68 @@ export default class TransactionsController {
     }
   }
 
+  private async ensurePropertyPurchaseAndOrder(p: {
+    user: User
+    property: Property
+    amountInNaira: number
+    reference: string
+    currency: string
+    meta?: Partial<PaystackMetadata>
+  }) {
+    let purchase = await PropertyPurchase.query().where('transactionReference', p.reference).first()
+
+    if (!purchase) {
+      purchase = await PropertyPurchase.create({
+        userId: p.user.id,
+        propertyId: p.property.id,
+        purchaseAmount: p.amountInNaira,
+        currency: p.currency || 'NGN',
+        purchaseStatus: 'PENDING', // held in escrow until released
+        transactionReference: p.reference,
+        buyerName: p.meta?.fullName || p.user.fullName || '',
+        buyerEmail: p.meta?.email || p.user.email || '',
+        buyerPhone: p.meta?.phoneNumber || p.user.phoneNumber || '',
+      })
+    }
+
+    if (p.property.availability !== 'sold') {
+      await Property.query().where('id', p.property.id).update({ availability: 'sold' })
+    }
+
+    // Affiliate commission is settled when escrow releases (see EscrowService.release).
+    const order = await this.createEscrowOrder({
+      buyer: p.user,
+      vendorId: p.property.userId,
+      itemType: 'property',
+      itemId: p.property.id,
+      itemTitle: p.property.title,
+      price: Number(p.property.price),
+      currency: p.currency || 'NGN',
+      reference: p.reference,
+      amountPaid: p.amountInNaira,
+      affiliateId: p.meta?.affiliateId,
+      deliveryAddress: p.property.address,
+    })
+
+    return { purchase, order }
+  }
+
   private async handlePropertyPurchaseTransaction(
     user: User,
     amountInNaira: number,
     _payment: Payment | null,
     _reference: string,
     paystackResponse: any,
-    meta: PaystackMetadata
+    meta: PaystackMetadata,
+    logger?: HttpContext['logger']
   ) {
     const property = await Property.query().where('id', meta.propertyId).preload('category').firstOrFail()
 
     if (amountInNaira + 0.01 < computeEscrowSplit(Number(property.price)).total) {
       throw new Error('Paid amount is less than the property price plus VAT')
     }
+
+    const reference = _reference || paystackResponse.reference || 'PROP-' + nanoid()
 
     const transaction = await Transaction.create({
       userId: user.id,
@@ -666,55 +766,39 @@ export default class TransactionsController {
       actualAmount: amountInNaira,
       date: DateTime.now().toISO(),
       currency: meta.currency || 'NGN',
-      narration: `Property purchase: ${meta.propertyTitle}`,
+      narration: `Property purchase: ${meta.propertyTitle || property.title}`,
       providerStatus: 'success',
       provider: 'PAYSTACK',
-      reference: _reference || paystackResponse.reference || 'PROP-' + nanoid(),
+      reference,
       transactionTypeId: meta.propertyId,
       providerResponse: JSON.stringify(paystackResponse),
     })
 
-    const purchase = await PropertyPurchase.create({
-      userId: user.id,
-      propertyId: meta.propertyId,
-      purchaseAmount: amountInNaira,
+    const { purchase, order } = await this.ensurePropertyPurchaseAndOrder({
+      user,
+      property,
+      amountInNaira,
+      reference: transaction.reference,
       currency: meta.currency || 'NGN',
-      purchaseStatus: 'PENDING', // held in escrow until released
-      transactionReference: paystackResponse.reference,
-      buyerName: meta.fullName,
-      buyerEmail: meta.email,
-      buyerPhone: meta.phoneNumber,
+      meta,
     })
 
-    await Property.query().where('id', meta.propertyId).update({ availability: 'sold' })
-
-    await mail.send(
-      new PropertyPurchaseNotification({
-        buyerName: meta.fullName,
-        buyerEmail: meta.email,
-        propertyTitle: property.title,
-        propertyAddress: property.address,
-        purchaseAmount: amountInNaira,
-        currency: meta.currency || 'NGN',
-        transactionReference: transaction.reference,
-        purchaseDate: DateTime.now().toFormat('dd/MM/yyyy'),
-      })
-    )
-
-    // Affiliate commission is settled when escrow releases (see EscrowService.release).
-    const order = await this.createEscrowOrder({
-      buyer: user,
-      vendorId: property.userId,
-      itemType: 'property',
-      itemId: property.id,
-      itemTitle: property.title,
-      price: Number(property.price),
-      currency: meta.currency || 'NGN',
-      reference: _reference || paystackResponse.reference,
-      amountPaid: amountInNaira,
-      affiliateId: meta.affiliateId,
-      deliveryAddress: property.address,
-    })
+    try {
+      await mail.send(
+        new PropertyPurchaseNotification({
+          buyerName: meta.fullName || user.fullName || '',
+          buyerEmail: meta.email || user.email,
+          propertyTitle: property.title,
+          propertyAddress: property.address,
+          purchaseAmount: amountInNaira,
+          currency: meta.currency || 'NGN',
+          transactionReference: transaction.reference,
+          purchaseDate: DateTime.now().toFormat('dd/MM/yyyy'),
+        })
+      )
+    } catch (mailError) {
+      logger?.error(mailError, 'Failed to send property purchase notification email')
+    }
 
     return {
       transaction,
