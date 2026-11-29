@@ -5,13 +5,12 @@ import { v5 as uuidv5 } from 'uuid'
 import { UUID_NAMESPACES } from '../../app/constants/namespaces.js'
 
 const mockFeatures = {
-  FREE: ['5 posts a month.', 'Basic listing visibility.', 'Standard support.', '', ''],
+  FREE: ['5 posts a month.', 'Basic listing visibility.', 'Standard support.'],
   GOLD: [
     '30 posts a month.',
     'Enhanced listing visibility.',
     'Priority support.',
     'Video upload capability.',
-    '',
   ],
   SILVER: [
     '70 posts a month.',

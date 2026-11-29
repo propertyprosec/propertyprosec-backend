@@ -74,10 +74,9 @@ export default class OrdersController {
     try {
       const user = await auth.authenticate()
       const { page = 1, limit = 20, status, role } = request.qs()
-      const q = Order.query().preload('buyer', (b) => b.select('id', 'fullName', 'email')).preload(
-        'vendor',
-        (v) => v.select('id', 'fullName', 'email')
-      )
+      const q = Order.query()
+        .preload('buyer', (b) => b.select('id', 'fullName', 'email', 'phoneNumber'))
+        .preload('vendor', (v) => v.select('id', 'fullName', 'email', 'phoneNumber'))
 
       if (user.role !== 'admin') {
         if (role === 'vendor') q.where('vendorId', user.id)
@@ -120,6 +119,12 @@ export default class OrdersController {
       }
       if (order.status !== 'IN_ESCROW') {
         return response.badRequest({ success: false, message: `Order is ${order.status}` })
+      }
+      if (order.deliveryDeadline && order.deliveryDeadline <= DateTime.now()) {
+        return response.badRequest({
+          success: false,
+          message: 'Cannot mark as delivered after delivery deadline has passed',
+        })
       }
       order.merge({
         status: 'DELIVERED',

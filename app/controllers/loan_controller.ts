@@ -82,6 +82,10 @@ export default class LoansController {
       )
     }
 
+    const allFiles = request.allFiles() as Record<string, any>
+    if (allFiles.personalImages && !Array.isArray(allFiles.personalImages)) {
+      allFiles.personalImages = [allFiles.personalImages]
+    }
     const payload = await request.validateUsing(personalInfoValidator)
 
     // Update user with personal information
@@ -141,6 +145,10 @@ export default class LoansController {
   }
 
   private async handleBankInfo({ request, response, user }: HandleStepParams) {
+    const allFiles = request.allFiles() as Record<string, any>
+    if (allFiles.bankStatement && !Array.isArray(allFiles.bankStatement)) {
+      allFiles.bankStatement = [allFiles.bankStatement]
+    }
     const payload = await request.validateUsing(bankInfoValidator)
     const bankStatement = await FilesService.uploadFiles(payload.bankStatement)
 
@@ -149,14 +157,23 @@ export default class LoansController {
       return response.notFound(errorResponse('Loan request not found'))
     }
 
-    // Update user with relevant bank information
+    const parsedSalary =
+      parseFloat(String(payload.averageSalary || '').replace(/,/g, '')) || 0
+    const hasLockedBank = Boolean(user.bankAccountNumber || user.bankName)
+
+    // Update user with relevant bank information without bypassing vendor bank lock
     await user
       .merge({
         nin: payload.nin,
         bvn: payload.bvn,
-        bankName: payload.bankName,
-        bankAccountNumber: payload.salaryAccountNumber,
-        monthlySalary: parseFloat(payload.averageSalary) || null,
+        ...(hasLockedBank
+          ? {}
+          : {
+              bankName: payload.bankName,
+              bankAccountNumber: String(payload.salaryAccountNumber),
+              bankUpdatedAt: DateTime.now(),
+            }),
+        monthlySalary: parsedSalary || null,
       })
       .save()
 
@@ -164,9 +181,9 @@ export default class LoansController {
       { userId: user.id, contextId: loanRequest.id },
       {
         userId: user.id,
-        averageSalary: parseFloat(payload.averageSalary) || 0,
+        averageSalary: parsedSalary,
         bankName: payload.bankName,
-        salaryAccountNumber: payload.salaryAccountNumber,
+        salaryAccountNumber: String(payload.salaryAccountNumber),
         nin: payload.nin,
         bvn: payload.bvn,
         contextId: loanRequest.id,
@@ -179,7 +196,10 @@ export default class LoansController {
     return response.ok({
       status: 'success',
       message: 'Bank information saved successfully',
-      data: bank,
+      data: {
+        ...bank.toJSON(),
+        salaryAccountNumber: String(payload.salaryAccountNumber),
+      },
     })
   }
 
@@ -270,6 +290,20 @@ export default class LoansController {
     const loanRequest = await this.getActiveLoanRequest(user.id)
     if (!loanRequest) {
       return response.notFound(errorResponse('Loan request not found'))
+    }
+
+    const [bankStep, employmentStep, landlordStep] = await Promise.all([
+      Bank.query().where('contextId', loanRequest.id).where('contextType', 'loan').first(),
+      Employment.query().where('contextId', loanRequest.id).where('contextType', 'loan').first(),
+      Landlord.query().where('contextId', loanRequest.id).where('contextType', 'loan').first(),
+    ])
+
+    if (!bankStep || !employmentStep || !landlordStep || !loanRequest.reasonForLoanRequest) {
+      return response.badRequest(
+        errorResponse(
+          'Please complete all previous loan application steps before submitting guarantor information'
+        )
+      )
     }
 
     const guarantor = await Guarantor.updateOrCreate(
@@ -465,9 +499,9 @@ export default class LoansController {
       const user = auth.user!
 
       if (user.role !== 'admin') {
-        return response.unauthorized({
+        return response.forbidden({
           success: false,
-          message: 'Unauthorized: Admin access required',
+          message: 'Forbidden: Admin access required',
         })
       }
 
@@ -519,9 +553,9 @@ export default class LoansController {
       const user = auth.user!
 
       if (user.role !== 'admin') {
-        return response.unauthorized({
+        return response.forbidden({
           success: false,
-          message: 'Unauthorized: Admin access required',
+          message: 'Forbidden: Admin access required',
         })
       }
 
@@ -627,9 +661,9 @@ export default class LoansController {
 
       // Check if user is admin or owns the loan
       if (user.role !== 'admin' && loan.userId !== user.id) {
-        return response.unauthorized({
+        return response.forbidden({
           success: false,
-          message: 'Unauthorized: You can only access your own loans',
+          message: 'Forbidden: You can only access your own loans',
         })
       }
 
@@ -779,11 +813,31 @@ export default class LoansController {
           .first(),
       ])
 
+      const userLoanFiles = await LoanFile.query().where('userId', user.id)
+      const loansJson = loans.toJSON() as { data: any[]; meta: any }
+      loansJson.data = loansJson.data.map((item) => {
+        const l = typeof item.toJSON === 'function' ? item.toJSON() : item
+        let reqId: string | null = null
+        try {
+          reqId = l.meta ? JSON.parse(l.meta).loanRequestId : null
+        } catch {}
+        const filesForLoan =
+          Array.isArray(l.files) && l.files.length > 0
+            ? l.files
+            : userLoanFiles
+                .filter((f) => (reqId ? f.loanId === reqId : true))
+                .map((f) => f.toJSON())
+        return {
+          ...l,
+          files: filesForLoan,
+        }
+      })
+
       return response.ok({
         success: true,
         message: 'User loans fetched successfully',
         data: {
-          loans,
+          loans: loansJson,
           stats: {
             totalLoans: Number(loanStats?.totalloans || 0),
             totalAmount: Number(loanStats?.totalamount || 0),
@@ -816,9 +870,9 @@ export default class LoansController {
 
       // Check if user is admin
       if (user.role !== 'admin') {
-        return response.unauthorized({
+        return response.forbidden({
           success: false,
-          message: 'Unauthorized: Admin access required',
+          message: 'Forbidden: Admin access required',
         })
       }
 
@@ -924,9 +978,9 @@ export default class LoansController {
 
       // Check if user owns the loan or is admin
       if (user.role !== 'admin' && loan.userId !== user.id) {
-        return response.unauthorized({
+        return response.forbidden({
           success: false,
-          message: 'Unauthorized: You can only access your own loans',
+          message: 'Forbidden: You can only access your own loans',
         })
       }
 

@@ -16,9 +16,9 @@ export const createProductValidator = vine.compile(
     condition: vine.enum(PRODUCT_CONDITION_ENUMS),
 
     // Optional Product Details
-    brand: vine.string().maxLength(100).optional(),
-    model: vine.string().maxLength(100).optional(),
-    specifications: vine.string().optional(),
+    brand: vine.string().maxLength(100).nullable().optional(),
+    model: vine.string().maxLength(100).nullable().optional(),
+    specifications: vine.string().nullable().optional(),
     meta: vine.string().optional(),
     fileCaptions: vine.string().optional(),
     existingFileCaptions: vine.string().optional(),
@@ -75,9 +75,9 @@ export const updateProductValidator = vine.compile(
     availability: vine.enum(PRODUCT_AVAILABILITY_ENUMS).optional(),
 
     // Optional Product Details
-    brand: vine.string().maxLength(100).optional(),
-    model: vine.string().maxLength(100).optional(),
-    specifications: vine.string().optional(),
+    brand: vine.string().maxLength(100).nullable().optional(),
+    model: vine.string().maxLength(100).nullable().optional(),
+    specifications: vine.string().nullable().optional(),
     meta: vine.string().optional(),
     fileCaptions: vine.string().optional(),
     existingFileCaptions: vine.string().optional(),

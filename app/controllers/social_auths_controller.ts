@@ -1,6 +1,7 @@
 import { getGoogleUserProfile, verifyGoogleIdToken } from '#helpers/auth'
 import { errorResponse } from '#helpers/error'
 import User from '#models/user'
+import env from '#start/env'
 import AuthToken from '#services/token'
 import type { HttpContext } from '@adonisjs/core/http'
 import { v4 as uuidv4 } from 'uuid'
@@ -14,6 +15,10 @@ export default class SocialAuthController {
 
       if (credential) {
         const data = await verifyGoogleIdToken(credential)
+        const expectedClientId = env.get('GOOGLE_CLIENT_ID')
+        if (!data?.aud || data.aud !== expectedClientId) {
+          return response.unauthorized(errorResponse('Invalid Google token audience'))
+        }
         profile = data
       }
 
@@ -60,14 +65,34 @@ export default class SocialAuthController {
 
       let token
 
-      if (!isNew && user.hasCompletedRegistration) {
+      if (!isNew && user.hasCompletedRegistration && user.emailVerified) {
         console.log('Generating auth token for existing user')
         token = await AuthToken.generateAuthToken(user)
         console.log('Token generated:', !!token)
       }
 
-      if (!isNew && user.hasCompletedRegistration && !token) {
+      if (!isNew && user.hasCompletedRegistration && !user.emailVerified) {
+        return response.forbidden({
+          success: false,
+          message: 'Please verify your email address before linking your Google account.',
+          data: {
+            isNew: false,
+            user,
+            token: null,
+          },
+        })
+      }
+
+      if (!isNew && user.hasCompletedRegistration && user.emailVerified && !token) {
         return response.badRequest(errorResponse('Failed to generate authentication token'))
+      }
+
+      let registrationToken: any = null
+      if ((isNew || !user.hasCompletedRegistration) && user.emailVerified) {
+        const regToken = await User.accessTokens.create(user, ['complete-registration'], {
+          expiresIn: '30 minutes',
+        })
+        registrationToken = regToken.toJSON()
       }
 
       const responseData = {
@@ -77,6 +102,7 @@ export default class SocialAuthController {
           isNew: isNew || !user.hasCompletedRegistration,
           user,
           token: token || null,
+          registrationToken,
         },
       }
 
@@ -127,7 +153,7 @@ export default class SocialAuthController {
     }
 
     console.log('Existing user found, updating fields')
-    if (!userInDataBase.emailVerified) {
+    if (!userInDataBase.emailVerified && userInDataBase.authProvider !== 'email') {
       userInDataBase.emailVerified = true
     }
 

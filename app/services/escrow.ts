@@ -1,4 +1,5 @@
 import Order from '#models/order'
+import Product from '#models/product'
 import Wallet from '#models/wallet'
 import Transaction from '#models/transaction'
 import PropertyPurchase from '#models/property_purchase'
@@ -155,6 +156,17 @@ export default class EscrowService {
         .where('transactionReference', order.paymentReference)
         .update({ purchaseStatus: 'REFUNDED' })
       await db.from('properties').where('id', order.itemId).update({ availability: 'available' })
+    } else if (order.itemType === 'product') {
+      const product = await Product.find(order.itemId)
+      if (product) {
+        const match = (order.itemTitle || '').match(/\(x(\d+)\)$/)
+        const qtyToRestore = match ? Number(match[1]) : 1
+        product.quantity = Number(product.quantity || 0) + qtyToRestore
+        if (product.quantity > 0) {
+          product.availability = 'available'
+        }
+        await product.save()
+      }
     }
     return order
   }

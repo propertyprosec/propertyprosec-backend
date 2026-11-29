@@ -1,7 +1,8 @@
-import { getErrorObject } from '#helpers/error'
+import { getErrorObject, getErrorStatus } from '#helpers/error'
 import { mergeJsonMeta, parseJsonObject } from '#helpers/general'
 import { buildFileMetaWithCaption, updateExistingFilesCaptions } from '#helpers/file'
 import Product from '#models/product'
+import Order from '#models/order'
 import Subscription from '#models/subscription'
 import User from '#models/user'
 import { createProductValidator, updateProductValidator } from '#validators/product'
@@ -14,12 +15,15 @@ import ProductService from '#services/product'
 import SubscriptionLifecycleService from '#services/subscription_lifecycle'
 import vine from '@vinejs/vine'
 import aws from '#services/aws'
+import mail from '@adonisjs/mail/services/main'
+import PropertyPublishedNotification from '#mails/property_published_notification'
+import PropertyRejectedNotification from '#mails/property_rejected_notification'
 
 export default class ProductsController {
   private resolveFileType(mimeType?: string): 'image' | 'video' | 'other' {
     if (!mimeType) return 'image'
-    if (mimeType.startsWith('image/')) return 'image'
-    if (mimeType.startsWith('video/')) return 'video'
+    if (mimeType === 'image' || mimeType.startsWith('image/')) return 'image'
+    if (mimeType === 'video' || mimeType.startsWith('video/')) return 'video'
     return 'other'
   }
 
@@ -89,6 +93,13 @@ export default class ProductsController {
     try {
       await auth.authenticate()
       const authenticatedUser = auth.user!
+
+      if (!['admin', 'landlord', 'developer', 'lawyer'].includes(authenticatedUser.role)) {
+        return response.forbidden({
+          success: false,
+          message: 'You are not authorized to upload products',
+        })
+      }
 
       // Check if admin is creating product for another user
       const targetUserId = request.input('userId')
@@ -261,7 +272,19 @@ export default class ProductsController {
       const product = await Product.query()
         .where('id', params.id)
         .preload('files')
-        .preload('user')
+        .preload('user', (u) => {
+          u.select([
+            'id',
+            'fullName',
+            'email',
+            'role',
+            'avatarUrl',
+            'businessName',
+            'isVerified',
+            'createdAt',
+            'updatedAt',
+          ])
+        })
         .preload('category')
         .preload('subcategory')
         .preload('state')
@@ -305,6 +328,14 @@ export default class ProductsController {
         })
       }
 
+      const rawBody = request.body() || {}
+      if (user.role !== 'admin' && rawBody.status === 'published') {
+        return response.forbidden({
+          success: false,
+          message: 'Only administrators can publish products',
+        })
+      }
+
       const isSubscribed = user.subscriptionStatus === 'active' || user.role === 'admin'
       const {
         files,
@@ -314,6 +345,13 @@ export default class ProductsController {
         existingFileCaptions,
         ...payload
       } = await request.validateUsing(updateProductValidator)
+
+      if (user.role !== 'admin' && payload.status === 'published') {
+        return response.forbidden({
+          success: false,
+          message: 'Only administrators can publish products',
+        })
+      }
       const fileCaptionsMap = parseJsonObject(fileCaptions)
 
       const existingFiles = await product.related('files').query()
@@ -411,11 +449,16 @@ export default class ProductsController {
       await product
         .merge({
           ...payload,
+          ...('brand' in rawBody ? { brand: (payload.brand || null) as any } : {}),
+          ...('model' in rawBody ? { model: (payload.model || null) as any } : {}),
+          ...('specifications' in rawBody
+            ? { specifications: (payload.specifications || null) as any }
+            : {}),
           ...(incomingMeta !== undefined
             ? { meta: mergeJsonMeta(product.meta, incomingMeta) }
             : {}),
           subcategoryId:
-            payload.subcategoryId !== undefined
+            payload.subcategoryId !== undefined || 'subcategoryId' in rawBody
               ? payload.subcategoryId || null
               : product.subcategoryId,
         })
@@ -574,6 +617,7 @@ export default class ProductsController {
         .validate(request.body())
 
       const product = await Product.findOrFail(params.id)
+      const productOwner = await User.findOrFail(product.userId)
       const productMeta = product.meta ? JSON.parse(product.meta) : {}
 
       await product
@@ -586,6 +630,27 @@ export default class ProductsController {
         })
         .save()
 
+      if (status === 'published') {
+        await mail.send(
+          new PropertyPublishedNotification({
+            userEmail: productOwner.email,
+            userName: productOwner.fullName || productOwner.email,
+            propertyTitle: product.title,
+            propertyId: product.id,
+          })
+        )
+      } else if (status === 'rejected') {
+        await mail.send(
+          new PropertyRejectedNotification({
+            userEmail: productOwner.email,
+            userName: productOwner.fullName || productOwner.email,
+            propertyTitle: product.title,
+            propertyId: product.id,
+            reason: reason || 'No reason provided',
+          })
+        )
+      }
+
       logger.info('Product status updated successfully')
       return response.ok({
         success: true,
@@ -593,7 +658,7 @@ export default class ProductsController {
         data: product,
       })
     } catch (error) {
-      return response.badRequest(getErrorObject(error))
+      return response.status(getErrorStatus(error)).send(getErrorObject(error))
     }
   }
 
@@ -608,6 +673,26 @@ export default class ProductsController {
         return response.forbidden({
           success: false,
           message: 'Unauthorized to delete this product',
+        })
+      }
+
+      if (product.availability === 'sold') {
+        return response.badRequest({
+          success: false,
+          message: 'Cannot delete a sold product',
+        })
+      }
+
+      const existingOrder = await Order.query()
+        .where('itemType', 'product')
+        .where('itemId', product.id)
+        .whereIn('status', ['IN_ESCROW', 'DELIVERED', 'DISPUTED', 'RELEASED', 'WITHHELD'])
+        .first()
+
+      if (existingOrder) {
+        return response.badRequest({
+          success: false,
+          message: 'Cannot delete a product that has an active or completed escrow order',
         })
       }
 

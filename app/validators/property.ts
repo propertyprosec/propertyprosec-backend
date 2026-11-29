@@ -9,7 +9,7 @@ export const createPropertyValidator = vine.compile(
     title: vine.string().minLength(3),
     description: vine.string().minLength(10),
     type: vine.enum(PROPERTY_TYPE_ENUMS),
-    price: vine.number(),
+    price: vine.number().positive().min(1),
     currency: vine.enum(CURRENCIES_ENUM),
     address: vine.string(),
     bedrooms: vine.number().min(0).optional(),

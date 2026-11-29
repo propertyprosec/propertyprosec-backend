@@ -5,7 +5,7 @@ import { DateTime } from 'luxon'
 import { v4 as uuidv4 } from 'uuid'
 
 export default class AuthTokenService {
-  static async generateToken(user: User) {
+  static async generateToken(user: User, purpose: string = 'reset_password') {
     if (!user) return
     const token = uuidv4()
 
@@ -20,6 +20,8 @@ export default class AuthTokenService {
     await Otp.create({
       userId: user.id,
       code: token,
+      purpose,
+      attempts: 0,
       expiresAt,
     })
 

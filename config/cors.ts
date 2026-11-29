@@ -8,7 +8,14 @@ import { defineConfig } from '@adonisjs/cors'
  */
 const corsConfig = defineConfig({
   enabled: true,
-  origin: true,
+  origin: (requestOrigin) => {
+    const allowedOrigins = [
+      process.env.FRONT_END_URL,
+      'http://localhost:3000',
+      'http://127.0.0.1:3000',
+    ].filter(Boolean)
+    return allowedOrigins.includes(requestOrigin)
+  },
   methods: ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'PATCH'],
   headers: true,
   exposeHeaders: [],

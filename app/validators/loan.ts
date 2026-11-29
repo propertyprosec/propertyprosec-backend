@@ -65,7 +65,7 @@ export const loanDetailsValidator = vine.compile(
   vine.object({
     noOfRooms: vine.number().min(1),
     noOfYears: vine.number().min(0),
-    reasonForLoanRequest: vine.string().minLength(10),
+    reasonForLoanRequest: vine.string().minLength(10).maxLength(255),
     files: vine.array(
       vine.file({
         size: '5mb',

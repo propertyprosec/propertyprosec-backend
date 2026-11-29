@@ -84,7 +84,7 @@ export default class PaymentsController {
 
             planName: plan.name,
             planDuration: String(plan.duration),
-            pdfUrl: (
+            pdfUrl: `data:application/pdf;base64,${Buffer.from(
               await pdf.generatePDF({
                 type: 'transfer-invoice',
                 data: {
@@ -92,7 +92,7 @@ export default class PaymentsController {
                 },
                 user,
               })
-            ).toString(),
+            ).toString('base64')}`,
           }
         } else {
           const totalAmountToPay = Math.floor(
@@ -167,11 +167,11 @@ export default class PaymentsController {
             acctName: invoice.accountName,
             planName: plan.name,
             planDuration: String(plan.duration),
-            pdfUrl: `data:application/pdf;base64,${pdfBuffer.toString()}`,
+            pdfUrl: `data:application/pdf;base64,${Buffer.from(pdfBuffer).toString('base64')}`,
           }
         }
         logger.info('Payment credentials saved to the database')
-        response.created({
+        return response.created({
           success: true,
           message: 'Payment credentials fetched successfully!',
           data: responseObj,

@@ -282,6 +282,40 @@ export async function seedBaseData() {
   await new SubcategorySeeder(client).run()
   await new PlanSeeder(client).run()
   await new AdminUserSeeder(client).run()
+
+  await db.rawQuery(`
+    ALTER TABLE properties ALTER COLUMN status SET DEFAULT 'draft';
+    ALTER TABLE products ALTER COLUMN status SET DEFAULT 'pending';
+    ALTER TABLE products ALTER COLUMN availability SET DEFAULT 'available';
+    ALTER TABLE users ALTER COLUMN id DROP DEFAULT;
+    ALTER TABLE properties ALTER COLUMN id DROP DEFAULT;
+    ALTER TABLE transactions ALTER COLUMN id DROP DEFAULT;
+    ALTER TABLE payments ALTER COLUMN id DROP DEFAULT;
+    ALTER TABLE loans ALTER COLUMN id DROP DEFAULT;
+    ALTER TABLE inspection_details ALTER COLUMN id DROP DEFAULT;
+
+    ALTER TABLE inspection_details ADD COLUMN IF NOT EXISTS approval_status VARCHAR(32) DEFAULT 'pending';
+    ALTER TABLE inspection_details ADD COLUMN IF NOT EXISTS inspection_date VARCHAR(64) NULL;
+    ALTER TABLE inspection_details ALTER COLUMN inspection_report DROP NOT NULL;
+
+    ALTER TABLE property_purchases DROP CONSTRAINT IF EXISTS property_purchases_purchase_status_check;
+    ALTER TABLE property_purchases ADD CONSTRAINT property_purchases_purchase_status_check CHECK (purchase_status IN ('PENDING', 'COMPLETED', 'CANCELLED', 'REFUNDED'));
+
+    ALTER TABLE wallets ALTER COLUMN balance TYPE NUMERIC(15, 2) USING balance::numeric;
+    ALTER TABLE wallets ALTER COLUMN ledger_balance TYPE NUMERIC(15, 2) USING ledger_balance::numeric;
+    ALTER TABLE wallets ALTER COLUMN total_balance TYPE NUMERIC(15, 2) USING total_balance::numeric;
+    ALTER TABLE wallets ALTER COLUMN total_spent TYPE NUMERIC(15, 2) USING total_spent::numeric;
+
+    ALTER TABLE affiliate_properties ALTER COLUMN commission TYPE NUMERIC(15, 3) USING commission::numeric;
+    ALTER TABLE affiliate_products ALTER COLUMN commission TYPE NUMERIC(15, 3) USING commission::numeric;
+
+    ALTER TABLE users ALTER COLUMN monthly_salary TYPE NUMERIC(15, 2) USING monthly_salary::numeric;
+    ALTER TABLE banks ALTER COLUMN average_salary TYPE NUMERIC(15, 2) USING average_salary::numeric;
+    ALTER TABLE banks ALTER COLUMN salary_account_number TYPE VARCHAR(32) USING salary_account_number::text;
+
+    ALTER TABLE otps ADD COLUMN IF NOT EXISTS purpose VARCHAR(32) DEFAULT 'verify_email';
+    ALTER TABLE otps ADD COLUMN IF NOT EXISTS attempts INTEGER DEFAULT 0;
+  `)
 }
 
 const MUTABLE_TABLES = [
@@ -346,6 +380,7 @@ export async function createUser(
     emailVerified: overrides.emailVerified ?? true,
     hasCompletedProfile: overrides.hasCompletedProfile ?? false,
     hasCompletedRegistration: overrides.hasCompletedRegistration ?? true,
+    buyerApproved: overrides.buyerApproved ?? true,
     phoneUpdatedAt:
       overrides.phoneUpdatedAt !== undefined ? overrides.phoneUpdatedAt : DateTime.now(),
     ...overrides,
@@ -358,12 +393,34 @@ export async function loginAs(user: User): Promise<string> {
 }
 
 export async function getOtp(email: string): Promise<Otp | null> {
-  const user = await User.findBy('email', email)
+  const normalized = email.trim().toLowerCase()
+  const user = await User.query().whereRaw('LOWER(email) = ?', [normalized]).first()
   if (!user) return null
   return Otp.findBy('userId', user.id)
 }
 
-async function getNigeriaLocationIds(): Promise<{ stateId: string; cityId: string }> {
+export const SAMPLE_JPEG_BUFFER = Buffer.from([
+  0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x01, 0x00, 0x48,
+  0x00, 0x48, 0x00, 0x00, 0xff, 0xd9,
+])
+
+export const SAMPLE_PDF_BUFFER = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF')
+
+export const SAMPLE_MP4_BUFFER = Buffer.from([
+  0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32, 0x00, 0x00, 0x00, 0x00,
+])
+
+export async function waitFor<T>(fn: () => Promise<T | null>, timeoutMs = 2000): Promise<T | null> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const result = await fn()
+    if (result) return result
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+  return fn()
+}
+
+export async function getNigeriaLocationIds(): Promise<{ stateId: string; cityId: string }> {
   const city = await City.query().where('countryId', 161).orderBy('id', 'asc').first()
   if (city) {
     return { stateId: String(city.stateId), cityId: String(city.id) }

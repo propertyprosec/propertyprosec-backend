@@ -1,4 +1,4 @@
-import { getErrorObject } from '#helpers/error'
+import { getErrorObject, getErrorStatus } from '#helpers/error'
 import User from '#models/user'
 import Otp from '#models/otp'
 import UserService from '#services/user'
@@ -135,7 +135,13 @@ export default class UsersController {
       (incomingBankName !== undefined &&
         incomingBankName !== null &&
         incomingBankName !== '' &&
-        incomingBankName !== (user.bankName || ''))
+        incomingBankName !== (user.bankName || '')) ||
+      (incomingBankAccountName !== undefined &&
+        incomingBankAccountName !== null &&
+        incomingBankAccountName !== '' &&
+        incomingBankAccountName !== (user.bankAccountName || ''))
+
+    const hasExistingBank = Boolean(user.bankAccountNumber || user.bankName || user.bankAccountName)
 
     if (isPhoneChanging && user.phoneNumber) {
       const lastPhoneUpdate = user.phoneUpdatedAt || user.createdAt
@@ -144,7 +150,7 @@ export default class UsersController {
       }
     }
 
-    if (isBankChanging && user.bankAccountNumber) {
+    if (isBankChanging && hasExistingBank) {
       const lastBankUpdate = user.bankUpdatedAt || user.createdAt
       if (DateTime.now().diff(lastBankUpdate, 'days').days < 365) {
         throw new Error(
@@ -153,7 +159,7 @@ export default class UsersController {
       }
     }
 
-    if ((isPhoneChanging && user.phoneNumber) || (isBankChanging && user.bankAccountNumber)) {
+    if ((isPhoneChanging && user.phoneNumber) || (isBankChanging && hasExistingBank)) {
       const storedOtp = await Otp.findBy('userId', user.id)
       const providedOtp = payload.changeOtp ? String(payload.changeOtp).trim() : ''
       if (!storedOtp || !providedOtp || storedOtp.code !== providedOtp || storedOtp.expiresAt <= DateTime.now()) {
@@ -183,7 +189,7 @@ export default class UsersController {
       bankName: incomingBankName || undefined,
       bankAccountNumber: incomingBankNumber || undefined,
       bankAccountName: incomingBankAccountName || undefined,
-      meta: payload.meta,
+      ...(user.role === 'admin' && payload.meta !== undefined ? { meta: payload.meta } : {}),
     }
 
     const updatableFields = Object.fromEntries(
@@ -299,8 +305,12 @@ export default class UsersController {
 
       const orderDirection = order.toLowerCase() === 'asc' ? 'asc' : 'desc'
 
-      const sortableColumns = ['created_at', 'updated_at', 'email', 'first_name', 'last_name']
-      const validSortBy = sortableColumns.includes(sortBy) ? sortBy : 'created_at'
+      const sortableColumns = ['created_at', 'updated_at', 'email', 'full_name', 'role']
+      const mappedSortBy =
+        sortBy === 'first_name' || sortBy === 'last_name' || sortBy === 'fullName'
+          ? 'full_name'
+          : sortBy
+      const validSortBy = sortableColumns.includes(mappedSortBy) ? mappedSortBy : 'created_at'
 
       const users = await User.query()
         .if(search, (query) => {
@@ -371,7 +381,7 @@ export default class UsersController {
         data: user,
       })
     } catch (error) {
-      return response.internalServerError(getErrorObject(error))
+      return response.status(getErrorStatus(error, 500)).send(getErrorObject(error))
     }
   }
 
@@ -383,6 +393,7 @@ export default class UsersController {
       const { userId } = params
       const user = await User.findOrFail(userId)
 
+      const rawBody = request.body() || {}
       const payload = await request.validateUsing(updateProfileValidator, {
         meta: { userId: user.id },
       })
@@ -390,22 +401,53 @@ export default class UsersController {
       // Update user fields
       if (payload.fullName) user.fullName = payload.fullName
       if (payload.phoneNumber) user.phoneNumber = payload.phoneNumber
-      if (payload.nin) user.nin = payload.nin
-      if (payload.bvn) user.bvn = payload.bvn
-      if (payload.stateOfResidence) user.stateOfResidence = payload.stateOfResidence
-      if (payload.nationality) user.nationality = payload.nationality
-      if (payload.bankAccountNumber) user.bankAccountNumber = payload.bankAccountNumber
-      if (payload.bankAccountName) user.bankAccountName = payload.bankAccountName
-      if (payload.businessName) user.businessName = payload.businessName
-      if (payload.businessRegNo) user.businessRegNo = payload.businessRegNo
-      if (payload.businessAddress) user.businessAddress = payload.businessAddress
-      if (payload.cityOfResidence) user.cityOfResidence = payload.cityOfResidence
-      if (payload.homeAddress) user.homeAddress = payload.homeAddress
-      if (payload.stateOfOrigin) user.stateOfOrigin = payload.stateOfOrigin
-      if (payload.nextOfKin) user.nextOfKinName = payload.nextOfKin
-      if (payload.religion) user.religion = payload.religion
-      if (payload.monthlySalary) user.monthlySalary = payload.monthlySalary
-      if (payload.bankName) user.bankName = payload.bankName
+      if (payload.nin !== undefined || 'nin' in rawBody) user.nin = (payload.nin ?? null) as any
+      if (payload.bvn !== undefined || 'bvn' in rawBody) user.bvn = (payload.bvn ?? null) as any
+      if (payload.stateOfResidence !== undefined || 'stateOfResidence' in rawBody) {
+        user.stateOfResidence = (payload.stateOfResidence ?? null) as any
+      }
+      if (payload.nationality !== undefined || 'nationality' in rawBody) {
+        user.nationality = (payload.nationality ?? null) as any
+      }
+      if (payload.bankAccountNumber !== undefined || 'bankAccountNumber' in rawBody) {
+        user.bankAccountNumber = (payload.bankAccountNumber ?? null) as any
+      }
+      if (payload.bankAccountName !== undefined || 'bankAccountName' in rawBody) {
+        user.bankAccountName = (payload.bankAccountName ?? null) as any
+      }
+      if (payload.businessName !== undefined || 'businessName' in rawBody) {
+        user.businessName = (payload.businessName || null) as any
+      }
+      if (payload.businessRegNo !== undefined || 'businessRegNo' in rawBody) {
+        user.businessRegNo = (payload.businessRegNo || null) as any
+      }
+      if (payload.businessAddress !== undefined || 'businessAddress' in rawBody) {
+        user.businessAddress = (payload.businessAddress || null) as any
+      }
+      if (payload.cityOfResidence !== undefined || 'cityOfResidence' in rawBody) {
+        user.cityOfResidence = (payload.cityOfResidence || null) as any
+      }
+      if (payload.homeAddress !== undefined || 'homeAddress' in rawBody) {
+        user.homeAddress = (payload.homeAddress || null) as any
+      }
+      if (payload.stateOfOrigin !== undefined || 'stateOfOrigin' in rawBody) {
+        user.stateOfOrigin = (payload.stateOfOrigin || null) as any
+      }
+      if (
+        payload.nextOfKinName !== undefined ||
+        payload.nextOfKin !== undefined ||
+        'nextOfKinName' in rawBody ||
+        'nextOfKin' in rawBody
+      ) {
+        user.nextOfKinName = ((payload.nextOfKinName ?? payload.nextOfKin) || null) as any
+      }
+      if (payload.religion !== undefined || 'religion' in rawBody) {
+        user.religion = (payload.religion || null) as any
+      }
+      if (payload.monthlySalary !== undefined) user.monthlySalary = payload.monthlySalary
+      if (payload.bankName !== undefined || 'bankName' in rawBody) {
+        user.bankName = (payload.bankName || null) as any
+      }
 
       await user.save()
 
@@ -417,7 +459,7 @@ export default class UsersController {
       })
     } catch (error) {
       logger.error(error)
-      return response.internalServerError(getErrorObject(error))
+      return response.status(getErrorStatus(error, 500)).send(getErrorObject(error))
     }
   }
 

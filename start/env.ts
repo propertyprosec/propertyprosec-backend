@@ -66,5 +66,11 @@ export default await Env.create(new URL('../', import.meta.url), {
   GOOGLE_CALLBACK_URL: Env.schema.string(),
 
   PAYSTACK_PUBLIC_KEY: Env.schema.string(),
-  // PAYSTACK_SECRET_KEY: Env.schema.string(),
+  PAYSTACK_SECRET_KEY: Env.schema.string(),
+
+  R2_BUCKET_NAME: Env.schema.string.optional(),
+  R2_ENDPOINT: Env.schema.string.optional(),
+  R2_ACCESS_KEY_ID: Env.schema.string.optional(),
+  R2_SECRET_ACCESS_KEY: Env.schema.string.optional(),
+  R2_PUBLIC_URL: Env.schema.string.optional(),
 })

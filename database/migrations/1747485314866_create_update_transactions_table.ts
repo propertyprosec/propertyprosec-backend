@@ -15,6 +15,9 @@ export default class extends BaseSchema {
   }
 
   async down() {
-    this.schema.dropTable(this.tableName)
+    this.schema.alterTable(this.tableName, (table) => {
+      table.dropColumn('slug')
+      table.dropColumn('property_id')
+    })
   }
 }

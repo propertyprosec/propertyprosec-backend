@@ -18,6 +18,13 @@ export default class AffiliatesController {
       await auth.authenticate()
       const user = auth.user!
 
+      if (user.role !== 'affiliate') {
+        return response.forbidden({
+          status: 'error',
+          message: 'Only affiliates can save items to an affiliate shop',
+        })
+      }
+
       const { propertyId, productId } = await request.validateUsing(addToAffiliateShopValidator)
 
       if (productId) {
@@ -418,7 +425,7 @@ export default class AffiliatesController {
             transactionType: 'AFFILIATE',
             amount: rawAmount,
             actualAmount: rawAmount,
-            type: 'property_purchase',
+            type: 'wallet:debit',
             isVerified: true,
             status: 'PENDING',
             date: DateTime.now().toISO(),
@@ -450,6 +457,39 @@ export default class AffiliatesController {
         status: 'error',
         message: error?.message || 'Failed to submit withdrawal request.',
       })
+    }
+  }
+
+  async getMyWallet({ auth, response }: HttpContext) {
+    try {
+      await auth.authenticate()
+      const user = auth.user!
+      const walletType = user.role === 'affiliate' ? 'affiliate' : 'main'
+
+      let wallet = await Wallet.query()
+        .where('userId', user.id)
+        .where('type', walletType)
+        .first()
+
+      if (!wallet) {
+        wallet = await Wallet.create({
+          userId: user.id,
+          type: walletType,
+          balance: 0,
+          ledgerBalance: 0,
+          totalBalance: 0,
+          totalSpent: 0,
+          currency: 'NGN',
+        })
+      }
+
+      return response.ok({
+        success: true,
+        message: 'Wallet fetched successfully',
+        data: wallet,
+      })
+    } catch (error) {
+      return response.badRequest(getErrorObject(error))
     }
   }
 }

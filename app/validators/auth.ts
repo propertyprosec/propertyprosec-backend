@@ -15,13 +15,18 @@ export const registerUserValidator = vine.compile(
     fullName: vine.string().trim().minLength(3),
     email: vine
       .string()
+      .trim()
       .email()
       .unique(async (db, value) => {
-        const user = await db.from('users').where('email', value).first()
+        const user = await db
+          .from('users')
+          .whereRaw('LOWER(email) = ?', [value.trim().toLowerCase()])
+          .first()
         return !user
       }),
     phoneNumber: vine
       .string()
+      .trim()
       .minLength(11)
       .unique(async (db, value) => {
         const user = await db.from('users').where('phone_number', value).first()
@@ -34,27 +39,27 @@ export const registerUserValidator = vine.compile(
 
 export const loginUserValidator = vine.compile(
   vine.object({
-    email: vine.string().email().normalizeEmail(),
+    email: vine.string().trim().email(),
     password: vine.string().minLength(6),
   })
 )
 
 export const emailValidator = vine.compile(
   vine.object({
-    email: vine.string().email(),
+    email: vine.string().trim().email(),
   })
 )
 
 export const verifyOtpValidator = vine.compile(
   vine.object({
-    email: vine.string().email(),
+    email: vine.string().trim().email(),
     otp: vine.string().trim().minLength(4),
   })
 )
 
 export const resetPasswordValidator = vine.compile(
   vine.object({
-    email: vine.string().email().normalizeEmail(),
+    email: vine.string().trim().email(),
     password: vine.string().minLength(6),
     token: vine.string().trim().minLength(1),
   })
@@ -64,12 +69,13 @@ export const completeRegistrationValidator = vine.compile(
   vine.object({
     phoneNumber: vine
       .string()
+      .trim()
       .minLength(11)
       .unique(async (db, value) => {
         const user = await db.from('users').where('phone_number', value).first()
         return !user
       }),
     role: vine.enum(NonAdminUserRoleEnum),
-    email: vine.string().email().normalizeEmail(),
+    email: vine.string().trim().email(),
   })
 )

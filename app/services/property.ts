@@ -71,10 +71,16 @@ export default class PropertyService {
 
         if (!effectiveStatus) {
           query.where('status', 'published')
+        } else if (!['published', 'sold'].includes(effectiveStatus)) {
+          query.whereRaw('1 = 0')
         }
       })
-      .if(shopOnly && affiliateShopIds.size > 0, (query) => {
-        query.whereIn('id', Array.from(affiliateShopIds))
+      .if(shopOnly, (query) => {
+        if (affiliateShopIds.size > 0) {
+          query.whereIn('id', Array.from(affiliateShopIds))
+        } else {
+          query.whereRaw('1 = 0')
+        }
       })
       .if(effectiveStatus, (query) => {
         if (statusIsSold) {
@@ -135,11 +141,10 @@ export default class PropertyService {
         })
       })
       .orderBy('created_at', 'desc')
-      .paginate(page, limit)
 
-    const propertiesJSON = properties.toJSON() as { data: any[]; meta: any }
+    const allPropertiesJSON = properties.map((p) => p.toJSON())
 
-    const rankedData = propertiesJSON.data.map((property) => {
+    const rankedData = allPropertiesJSON.map((property) => {
       const cleanProperty = {
         id: property.id,
         userId: property.userId,
@@ -295,10 +300,28 @@ export default class PropertyService {
     })
 
     const frontPageItems = frontPage ? rankedData.filter((item) => item.isFrontPage) : []
+    const effectiveList = frontPage && frontPageItems.length > 0 ? frontPageItems : rankedData
+
+    const total = effectiveList.length
+    const safePage = Math.max(1, Number(page) || 1)
+    const safeLimit = Math.max(1, Number(limit) || 20)
+    const lastPage = Math.max(1, Math.ceil(total / safeLimit))
+    const startIndex = (safePage - 1) * safeLimit
+    const paginatedSlice = effectiveList.slice(startIndex, startIndex + safeLimit)
 
     return {
-      meta: propertiesJSON.meta,
-      data: frontPage && frontPageItems.length > 0 ? frontPageItems : rankedData,
+      meta: {
+        total,
+        perPage: safeLimit,
+        currentPage: safePage,
+        lastPage,
+        firstPage: 1,
+        firstPageUrl: '/?page=1',
+        lastPageUrl: `/?page=${lastPage}`,
+        nextPageUrl: safePage < lastPage ? `/?page=${safePage + 1}` : null,
+        previousPageUrl: safePage > 1 ? `/?page=${safePage - 1}` : null,
+      },
+      data: paginatedSlice,
     }
   }
 }

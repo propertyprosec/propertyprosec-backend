@@ -6,7 +6,7 @@ import { pluginAdonisJS } from '@japa/plugin-adonisjs'
 import { authApiClient } from '@adonisjs/auth/plugins/api_client'
 import testUtils from '@adonisjs/core/services/test_utils'
 import db from '@adonisjs/lucid/services/db'
-import redis from '@adonisjs/redis/services/main'
+import pdf from '#services/pdf'
 import { installServiceMocks, resetDatabase, seedBaseData } from '#tests/helpers'
 
 /**
@@ -43,8 +43,8 @@ export const runnerHooks: Required<Pick<Config, 'setup' | 'teardown'>> = {
   ],
   teardown: [
     async () => {
+      await pdf.close().catch(() => {})
       await db.manager.closeAll()
-      await redis.quitAll().catch(() => {})
     },
   ],
 }

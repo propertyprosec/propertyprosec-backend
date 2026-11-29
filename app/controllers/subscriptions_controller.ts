@@ -7,18 +7,26 @@ export default class SubscriptionsController {
     try {
       await auth.authenticate()
       await bouncer.with('UserPolicy').authorize('isAdmin')
-      const { page = 1, limit = 10, search } = request.qs()
+      const { page = 1, limit = 10, search, status } = request.qs()
 
       let query = Subscription.query().preload('user').preload('plan')
 
+      if (status === 'active') {
+        query = query.whereRaw('end_date > NOW()')
+      } else if (status === 'expired') {
+        query = query.whereRaw('end_date <= NOW()')
+      }
+
       if (search) {
-        query = query
-          .whereHas('user', (userQuery) => {
-            userQuery.whereILike('full_name', `%${search}%`).orWhereILike('email', `%${search}%`)
-          })
-          .orWhereHas('plan', (planQuery) => {
-            planQuery.whereILike('name', `%${search}%`)
-          })
+        query = query.where((builder) => {
+          builder
+            .whereHas('user', (userQuery) => {
+              userQuery.whereILike('full_name', `%${search}%`).orWhereILike('email', `%${search}%`)
+            })
+            .orWhereHas('plan', (planQuery) => {
+              planQuery.whereILike('name', `%${search}%`)
+            })
+        })
       }
 
       const [subscriptions, totalResult, activeResult, expiredResult] = await Promise.all([

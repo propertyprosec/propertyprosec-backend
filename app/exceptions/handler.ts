@@ -31,6 +31,30 @@ export default class HttpExceptionHandler extends ExceptionHandler {
       })
     }
 
+    if (error.code === 'E_AUTHORIZATION_FAILURE') {
+      return ctx.response.status(403).send({
+        success: false,
+        message: error.message || 'You are not authorized to perform this action.',
+        requestFail: true,
+      })
+    }
+
+    if (error.code === 'E_VALIDATION_ERROR') {
+      const validationErrors = Array.isArray(error.messages)
+        ? error.messages
+        : Array.isArray(error.messages?.errors)
+          ? error.messages.errors
+          : []
+      const firstMessage =
+        validationErrors[0]?.message || 'Please check the highlighted input fields.'
+      return ctx.response.status(400).send({
+        success: false,
+        message: firstMessage,
+        errors: validationErrors,
+        requestFail: true,
+      })
+    }
+
     if (error && typeof error === 'object' && 'code' in error && error.code === '23505') {
       const dbError = error as any
       const constraint = dbError.constraint || ''

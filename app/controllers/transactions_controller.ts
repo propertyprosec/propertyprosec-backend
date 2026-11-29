@@ -26,6 +26,8 @@ import SubscriptionLifecycleService from '#services/subscription_lifecycle'
 import CoInvestmentProject from '#models/co_investment_project'
 import CoInvestmentsController from '#controllers/co_investments_controller'
 import { computeEscrowSplit } from '#helpers/escrow'
+import { getDiscountAmount } from '#helpers/payment'
+import Wallet from '#models/wallet'
 import { TransactionMetadata, PaystackMetadata } from '../interfaces/payment.js'
 
 export default class TransactionsController {
@@ -116,29 +118,45 @@ export default class TransactionsController {
         })
       }
 
-      // Prepare metadata based on transaction type
+      // Prepare metadata based on transaction type (spread caller metadata first so type & userId cannot be overwritten)
       let transactionMetadata: TransactionMetadata = {
+        ...metadata,
         type,
         userId: user.id,
-        email: user.email,
-        fullName: user.fullName,
-        phoneNumber: user.phoneNumber,
-        ...metadata,
+        email: metadata?.email || user.email,
+        fullName: metadata?.fullName || user.fullName,
+        phoneNumber: metadata?.phoneNumber || user.phoneNumber,
       }
 
       let finalAmount = Number(amount)
 
       // Add type-specific metadata
       switch (type) {
-        case 'subscription':
+        case 'subscription': {
           if (!metadata?.planId) {
             return response.badRequest({
               success: false,
               message: 'Plan ID is required for subscription',
             })
           }
+          const plan = await Plan.find(metadata.planId)
+          if (!plan) {
+            return response.notFound({
+              success: false,
+              message: 'Subscription plan not found',
+            })
+          }
+          const expectedPlanAmount = getDiscountAmount(plan.price, plan.discountPercentage)
+          if (!Number.isFinite(finalAmount) || finalAmount + 0.01 < expectedPlanAmount) {
+            return response.badRequest({
+              success: false,
+              message: 'Amount is less than the selected subscription plan price',
+            })
+          }
+          finalAmount = expectedPlanAmount
           transactionMetadata.planId = metadata.planId
           break
+        }
         case 'inspection':
           if (!metadata?.propertyId) {
             return response.badRequest({
@@ -152,6 +170,12 @@ export default class TransactionsController {
           }
           break
         case 'property_purchase': {
+          if (user.role === 'buyer' && user.buyerApproved === false) {
+            return response.forbidden({
+              success: false,
+              message: 'Your buyer account is pending approval.',
+            })
+          }
           if (!metadata?.propertyId || !metadata?.propertyTitle) {
             return response.badRequest({
               success: false,
@@ -163,6 +187,13 @@ export default class TransactionsController {
             return response.notFound({
               success: false,
               message: 'Property not found',
+            })
+          }
+          const propCurrency = (targetProperty.currency || metadata.currency || 'NGN').toUpperCase()
+          if (propCurrency !== 'NGN') {
+            return response.badRequest({
+              success: false,
+              message: 'Only NGN currency properties can be purchased through Paystack',
             })
           }
           if (targetProperty.availability === 'sold') {
@@ -180,7 +211,7 @@ export default class TransactionsController {
           finalAmount = computeEscrowSplit(Number(targetProperty.price)).total // price + 7.5% VAT
           transactionMetadata.propertyId = metadata.propertyId
           transactionMetadata.propertyTitle = targetProperty.title || metadata.propertyTitle
-          transactionMetadata.currency = targetProperty.currency || metadata.currency || 'NGN'
+          transactionMetadata.currency = 'NGN'
           break
         }
         case 'product_purchase': {
@@ -437,6 +468,12 @@ export default class TransactionsController {
       const amountInNaira = koboToNaira(paystackResponse.amount) || 0
 
       const payment = await Payment.query().where('reference', paymentRef).first()
+      if (payment && payment.userId !== user.id) {
+        return response.forbidden({
+          success: false,
+          message: 'You are not authorized to verify this payment reference',
+        })
+      }
       const storedPaymentMeta = parseJsonObject(payment?.providerResponse)
 
       if (payment) {
@@ -507,6 +544,13 @@ export default class TransactionsController {
         return response.badRequest({
           success: false,
           message: 'Transaction metadata not found',
+        })
+      }
+
+      if (meta.userId && meta.userId !== user.id) {
+        return response.forbidden({
+          success: false,
+          message: 'You are not authorized to verify this payment reference',
         })
       }
 
@@ -734,6 +778,9 @@ export default class TransactionsController {
       amountPaid: p.amountInNaira,
       affiliateId: p.meta?.affiliateId,
       deliveryAddress: p.property.address,
+      buyerName: p.meta?.fullName || p.user.fullName,
+      buyerEmail: p.meta?.email || p.user.email,
+      buyerPhone: p.meta?.phoneNumber || p.user.phoneNumber,
     })
 
     return { purchase, order }
@@ -749,6 +796,19 @@ export default class TransactionsController {
     logger?: HttpContext['logger']
   ) {
     const property = await Property.query().where('id', meta.propertyId).preload('category').firstOrFail()
+
+    if (property.availability === 'sold') {
+      throw new Error('This property has already been sold')
+    }
+
+    const existingActiveOrder = await Order.query()
+      .where('itemType', 'property')
+      .where('itemId', property.id)
+      .whereIn('status', ['IN_ESCROW', 'DELIVERED', 'DISPUTED', 'RELEASED', 'WITHHELD'])
+      .first()
+    if (existingActiveOrder) {
+      throw new Error('This property has already been sold')
+    }
 
     if (amountInNaira + 0.01 < computeEscrowSplit(Number(property.price)).total) {
       throw new Error('Paid amount is less than the property price plus VAT')
@@ -820,6 +880,9 @@ export default class TransactionsController {
     amountPaid: number
     affiliateId?: string
     deliveryAddress?: string
+    buyerName?: string
+    buyerEmail?: string
+    buyerPhone?: string
   }) {
     const existing = await Order.query().where('paymentReference', p.reference).first()
     if (existing) return existing
@@ -851,9 +914,9 @@ export default class TransactionsController {
       affiliateAmount: split.affiliateAmount,
       status: 'IN_ESCROW',
       paymentReference: p.reference,
-      buyerName: p.buyer.fullName,
-      buyerEmail: p.buyer.email,
-      buyerPhone: p.buyer.phoneNumber,
+      buyerName: p.buyerName || p.buyer.fullName,
+      buyerEmail: p.buyerEmail || p.buyer.email,
+      buyerPhone: p.buyerPhone || p.buyer.phoneNumber,
       deliveryAddress: p.deliveryAddress ?? null,
       deliveryDeadline: EscrowService.deadlines(),
     })
@@ -915,6 +978,9 @@ export default class TransactionsController {
       amountPaid: amountInNaira,
       affiliateId: meta.affiliateId,
       deliveryAddress: meta.deliveryAddress,
+      buyerName: meta.fullName || user.fullName,
+      buyerEmail: meta.email || user.email,
+      buyerPhone: meta.phoneNumber || user.phoneNumber,
     })
 
     product.quantity = Math.max(0, Number(product.quantity) - purchasedQty)
@@ -946,6 +1012,25 @@ export default class TransactionsController {
       slots,
       paymentReference: reference || paystackResponse.reference,
     })
+
+    let creatorWallet = await Wallet.query()
+      .where('userId', project.createdBy)
+      .where('type', 'main')
+      .first()
+    if (!creatorWallet) {
+      creatorWallet = await Wallet.create({
+        userId: project.createdBy,
+        type: 'main',
+        balance: 0,
+        ledgerBalance: 0,
+        totalBalance: 0,
+        totalSpent: 0,
+        currency: (project.currency as any) || 'NGN',
+      })
+    }
+    creatorWallet.balance = Number(creatorWallet.balance || 0) + amountInNaira
+    creatorWallet.totalBalance = Number(creatorWallet.totalBalance || 0) + amountInNaira
+    await creatorWallet.save()
 
     const transaction = await Transaction.create({
       userId: user.id,
@@ -1022,7 +1107,11 @@ export default class TransactionsController {
     const totalPrincipal = loanAmount
 
     // Proportional calculation for principal/interest/penalty breakdown
-    const penaltyPaid = Math.min(amountInNaira, priorOutstanding.penaltyAmount)
+    const priorPenaltyPaid = loan.repayments
+      .filter((r) => r.repaymentStatus === 'SUCCESS')
+      .reduce((sum, r) => sum + Number(r.penaltyAmount || 0), 0)
+    const unpaidPenalty = Math.max(0, priorOutstanding.penaltyAmount - priorPenaltyPaid)
+    const penaltyPaid = Math.min(amountInNaira, unpaidPenalty)
     const amountTowardsLoan = Math.max(0, amountInNaira - penaltyPaid)
     const interestPortion =
       loanDetails.totalAmount > 0 ? totalInterest / loanDetails.totalAmount : 0
@@ -1147,6 +1236,29 @@ export default class TransactionsController {
           amount: refundAmount,
           status: refundResponse.data.status,
         },
+      })
+    } catch (error) {
+      logger.error(error)
+      return response.badRequest(getErrorObject(error))
+    }
+  }
+
+  async webhook({ request, response, logger }: HttpContext) {
+    try {
+      const { event, data } = request.body() || {}
+      logger.info({ event }, 'Paystack webhook received')
+
+      if (event === 'charge.success' && data?.reference) {
+        const payment = await Payment.query().where('reference', data.reference).first()
+        if (payment && payment.status !== 'SUCCESS') {
+          payment.status = 'SUCCESS'
+          await payment.save()
+        }
+      }
+
+      return response.ok({
+        success: true,
+        message: 'Webhook processed successfully',
       })
     } catch (error) {
       logger.error(error)

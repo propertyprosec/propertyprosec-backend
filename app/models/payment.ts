@@ -8,7 +8,7 @@ export default class Payment extends BaseModel {
   @column({ isPrimary: true })
   declare id: string
 
-  @column({ isPrimary: true })
+  @column()
   declare userId: string
 
   @column()

@@ -40,10 +40,6 @@ router.get('/', async () => {
   }
 })
 
-router.get('/test', async ({ view }) => {
-  return view.render('emails/verify_email_text')
-})
-
 router
   .group(() => {
     router
@@ -89,12 +85,14 @@ router
           'fetchBuyerPurchasedProperties',
         ])
         router.post('/properties', [PropertiesController, 'store'])
+        router.post('/impersonate/:userId', [AdminController, 'impersonateUser'])
       })
       .prefix('admin')
 
     router
       .group(() => {
         router.get('/me', [UsersController, 'me'])
+        router.get('/me/wallet', [AffiliatesController, 'getMyWallet'])
         router.patch('/update-profile', [UsersController, 'updateProfile'])
         router.patch('/admin/:userId', [UsersController, 'adminUpdateUser'])
         router.delete('/delete-file/:id', [UsersController, 'deleteFile'])
@@ -110,6 +108,7 @@ router
 
     router
       .group(() => {
+        router.get('/:id/states', [CountriesController, 'states'])
         router.get('/:id', [CountriesController, 'show'])
         router.get('/', [CountriesController, 'index'])
       })
@@ -178,9 +177,19 @@ router
     router
       .group(() => {
         router.get('/:invoiceId', [InvoicesController, 'getInvoice'])
+        router.post('/:invoiceId/proof', [InvoicesController, 'uploadProof'])
+        router.patch('/:invoiceId/approve', [InvoicesController, 'approveInvoice'])
       })
       .use(middleware.auth())
       .prefix('invoices')
+
+    router.get('/subscribed-users', [SubscriptionsController, 'fetchSubscribedUsers']).use(middleware.auth())
+    router.get('/wallets', [AffiliatesController, 'getMyWallet']).use(middleware.auth())
+    router.get('/wallets/me', [AffiliatesController, 'getMyWallet']).use(middleware.auth())
+    router.post('/payment/webhook', [TransactionsController, 'webhook'])
+    router.post('/payments/webhook', [TransactionsController, 'webhook'])
+    router.post('/transactions/webhook', [TransactionsController, 'webhook'])
+    router.post('/webhooks/paystack', [TransactionsController, 'webhook'])
 
     router
       .group(() => {
@@ -201,6 +210,7 @@ router
     router
       .group(() => {
         router.get('/', [TransactionsController, 'index'])
+        router.post('/', [TransactionsController, 'verifyTransaction'])
         router.get('/:reference', [TransactionsController, 'show'])
         router.post('/initialize', [TransactionsController, 'initializeTransaction'])
         router.post('/verify', [TransactionsController, 'verifyTransaction'])

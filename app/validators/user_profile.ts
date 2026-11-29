@@ -65,7 +65,7 @@ export const updateProfileValidator = vine.compile(
       .array(
         vine.file({
           size: '10mb',
-          extnames: ACCEPTED_IMAGE_TYPES,
+          extnames: [...ACCEPTED_IMAGE_TYPES, 'pdf'],
         })
       )
       .optional(),
@@ -73,7 +73,7 @@ export const updateProfileValidator = vine.compile(
       .array(
         vine.file({
           size: '10mb',
-          extnames: ACCEPTED_IMAGE_TYPES,
+          extnames: [...ACCEPTED_IMAGE_TYPES, 'pdf'],
         })
       )
       .optional(),
@@ -81,7 +81,7 @@ export const updateProfileValidator = vine.compile(
       .array(
         vine.file({
           size: '10mb',
-          extnames: ACCEPTED_IMAGE_TYPES,
+          extnames: [...ACCEPTED_IMAGE_TYPES, 'pdf'],
         })
       )
       .optional(),
@@ -97,7 +97,15 @@ export const updateProfileValidator = vine.compile(
       .array(
         vine.file({
           size: '10mb',
-          extnames: ACCEPTED_IMAGE_TYPES,
+          extnames: [...ACCEPTED_IMAGE_TYPES, 'pdf'],
+        })
+      )
+      .optional(),
+    passport: vine
+      .array(
+        vine.file({
+          size: '10mb',
+          extnames: [...ACCEPTED_IMAGE_TYPES, 'pdf'],
         })
       )
       .optional(),

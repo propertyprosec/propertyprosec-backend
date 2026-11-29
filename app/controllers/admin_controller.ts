@@ -1,13 +1,12 @@
-import { getErrorObject } from '#helpers/error'
-import { propertyCommission } from '#helpers/general'
+import { getErrorObject, getErrorStatus } from '#helpers/error'
+import { productCommission, propertyCommission } from '#helpers/general'
 import AffiliateProperty from '#models/affiliate_property'
+import AffiliateProduct from '#models/affiliate_product'
 import Property from '#models/property'
 import PropertyPurchase from '#models/property_purchase'
 import User from '#models/user'
 import InspectionDetail from '#models/inspection_detail'
-import Loan from '#models/loan'
-import UserSetting from '#models/user_setting'
-import Subscription from '#models/subscription'
+import db from '@adonisjs/lucid/services/db'
 import type { HttpContext } from '@adonisjs/core/http'
 import PropertyService from '#services/property'
 import ProductService from '#services/product'
@@ -34,8 +33,12 @@ export default class AdminController {
 
       const orderDirection = order.toLowerCase() === 'asc' ? 'asc' : 'desc'
 
-      const sortableColumns = ['created_at', 'updated_at', 'email', 'first_name', 'last_name']
-      const validSortBy = sortableColumns.includes(sortBy) ? sortBy : 'created_at'
+      const sortableColumns = ['created_at', 'updated_at', 'email', 'full_name', 'role']
+      const mappedSortBy =
+        sortBy === 'first_name' || sortBy === 'last_name' || sortBy === 'fullName'
+          ? 'full_name'
+          : sortBy
+      const validSortBy = sortableColumns.includes(mappedSortBy) ? mappedSortBy : 'created_at'
 
       let query = User.query().preload('profileFiles').orderBy(validSortBy, orderDirection)
 
@@ -76,7 +79,7 @@ export default class AdminController {
         },
       })
     } catch (error) {
-      return response.internalServerError(getErrorObject(error))
+      return response.status(getErrorStatus(error, 500)).send(getErrorObject(error))
     }
   }
 
@@ -181,12 +184,69 @@ export default class AdminController {
         })
       }
 
-      await InspectionDetail.query().where('userId', userId).delete()
-      await Loan.query().where('userId', userId).delete()
-      await UserSetting.query().where('userId', userId).delete()
-      await Subscription.query().where('userId', userId).delete()
+      await db.transaction(async (trx) => {
+        await trx.from('users').where('id', userId).update({ subscription_id: null })
 
-      await user.delete()
+        const userPropertyIds = (
+          await trx.from('properties').where('user_id', userId).select('id')
+        ).map((r) => r.id)
+        const userProductIds = (
+          await trx.from('products').where('user_id', userId).select('id')
+        ).map((r) => r.id)
+
+        await trx
+          .from('orders')
+          .where('buyer_id', userId)
+          .orWhere('vendor_id', userId)
+          .orWhere('affiliate_id', userId)
+          .delete()
+
+        if (userPropertyIds.length > 0) {
+          await trx.from('property_purchases').whereIn('property_id', userPropertyIds).delete()
+          await trx.from('inspection_details').whereIn('property_id', userPropertyIds).delete()
+          await trx.from('affiliate_properties').whereIn('property_id', userPropertyIds).delete()
+          await trx.from('saved_properties').whereIn('property_id', userPropertyIds).delete()
+          await trx.from('property_access_requests').whereIn('property_id', userPropertyIds).delete()
+          await trx.from('property_files').whereIn('property_id', userPropertyIds).delete()
+        }
+
+        if (userProductIds.length > 0) {
+          await trx.from('affiliate_products').whereIn('product_id', userProductIds).delete()
+          await trx.from('product_files').whereIn('product_id', userProductIds).delete()
+        }
+
+        await trx.from('property_purchases').where('user_id', userId).delete()
+        await trx.from('inspection_details').where('user_id', userId).delete()
+        await trx.from('affiliate_properties').where('affiliate_user_id', userId).delete()
+        await trx.from('affiliate_products').where('affiliate_user_id', userId).delete()
+        await trx.from('co_investment_shares').where('investor_id', userId).delete()
+        await trx.from('co_investment_projects').where('created_by', userId).delete()
+        await trx.from('loan_repayments').where('user_id', userId).delete()
+        await trx.from('loan_files').where('user_id', userId).delete()
+        await trx.from('loans').where('user_id', userId).delete()
+        await trx.from('loan_requests').where('user_id', userId).delete()
+        await trx.from('guarantors').where('user_id', userId).delete()
+        await trx.from('employments').where('user_id', userId).delete()
+        await trx.from('landlords').where('user_id', userId).delete()
+        await trx.from('banks').where('user_id', userId).delete()
+        await trx.from('invoices').where('user_id', userId).delete()
+        await trx.from('transactions').where('user_id', userId).delete()
+        await trx.from('payments').where('user_id', userId).delete()
+        await trx.from('wallets').where('user_id', userId).delete()
+        await trx.from('profile_files').where('user_id', userId).delete()
+        await trx.from('saved_properties').where('user_id', userId).delete()
+        await trx.from('property_access_requests').where('user_id', userId).delete()
+        await trx.from('properties').where('user_id', userId).delete()
+        await trx.from('products').where('user_id', userId).delete()
+        await trx.from('settings').where('user_id', userId).delete()
+        await trx.from('user_settings').where('user_id', userId).delete()
+        await trx.from('notifications').where('user_id', userId).delete()
+        await trx.from('newsletter_subscribers').where('user_id', userId).delete()
+        await trx.from('subscriptions').where('user_id', userId).delete()
+        await trx.from('otps').where('user_id', userId).delete()
+        await trx.from('auth_access_tokens').where('tokenable_id', userId).delete()
+        await trx.from('users').where('id', userId).delete()
+      })
       return response.ok({
         success: true,
         message: 'User deleted successfully',
@@ -546,11 +606,36 @@ export default class AdminController {
         }
       })
 
+      const affiliateProducts = await AffiliateProduct.query()
+        .where('affiliateUserId', affiliateId)
+        .where('isActive', true)
+        .preload('product', (q) =>
+          q
+            .preload('files')
+            .preload('category')
+            .preload('subcategory')
+            .preload('state')
+            .preload('city')
+        )
+        .orderBy('created_at', 'desc')
+
+      const enrichedProducts = affiliateProducts
+        .filter((ap) => Boolean(ap.product))
+        .map((ap) => {
+          const prod = ap.product.toJSON()
+          return {
+            ...prod,
+            commission: productCommission(Number(prod.price || 0)),
+            defaultImageUrl: prod.files?.[0]?.fileUrl || prod.defaultImageUrl || null,
+          }
+        })
+
       return response.ok({
         success: true,
         message: 'Affiliate properties fetched successfully',
         data: {
           properties: enrichedProperties,
+          products: enrichedProducts,
           meta: propertiesJson.meta,
           affiliate: affiliate.toJSON(),
         },
@@ -649,7 +734,19 @@ export default class AdminController {
         .preload('property', (propertyQuery) =>
           propertyQuery
             .preload('files')
-            .select('id', 'title', 'address', 'price', 'currency', 'status', 'availability')
+            .select(
+              'id',
+              'title',
+              'address',
+              'price',
+              'currency',
+              'status',
+              'availability',
+              'defaultImageUrl',
+              'bedrooms',
+              'bathrooms',
+              'toilets'
+            )
         )
         .orderBy(validSortBy, orderDirection)
         .paginate(page, perPage)

@@ -95,7 +95,7 @@ export function calculateOutstandingBalance(
   const overdueMonths = Math.floor(overdueDays / 30)
 
   const accruedPenalty =
-    overdueMonths > 0 && paidAmount < totalAmountDue
+    overdueMonths > 0
       ? ((originalAmount * penaltyRate) / 100) * overdueMonths
       : 0
 

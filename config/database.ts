@@ -1,8 +1,7 @@
 import env from '#start/env'
 import { defineConfig } from '@adonisjs/lucid'
 
-// console.log('DB_PASSWORD', env.get('DB_PASSWORD'))
-console.log('DB_CONNECTION_STRING', env.get('DB_CONNECTION_STRING'))
+// Secrets intentionally omitted from boot logs
 
 const dbConfig = defineConfig({
   connection: 'postgres',

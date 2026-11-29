@@ -1,5 +1,6 @@
 import { getErrorObject } from '#helpers/error'
 import Country from '#models/country'
+import State from '#models/state'
 import { createCountryValidator, updateCountryValidator } from '#validators/location'
 import type { HttpContext } from '@adonisjs/core/http'
 import cache from '@adonisjs/cache/services/main'
@@ -10,7 +11,9 @@ export default class CountriesController {
       const countries = await cache.getOrSet({
         key: 'countries',
         factory: async () => {
-          const result = await Country.query().orderBy('created_at', 'desc')
+          const result = await Country.query()
+            .preload('states', (q) => q.orderBy('name', 'asc'))
+            .orderBy('created_at', 'desc')
           return result.map((r) => r.toJSON())
         },
         ttl: '10m',
@@ -84,6 +87,24 @@ export default class CountriesController {
         `Error fetching country with ID: ${params.id} from CountriesController.show`
       )
       return response.notFound(getErrorObject(error))
+    }
+  }
+
+  public async states({ params, response, logger }: HttpContext) {
+    try {
+      const states = await State.query()
+        .where('countryId', params.id)
+        .preload('cities', (q) => q.orderBy('name', 'asc'))
+        .orderBy('name', 'asc')
+
+      return response.ok({
+        success: true,
+        message: 'States fetched successfully',
+        data: states,
+      })
+    } catch (error) {
+      logger.error({ error }, 'Error fetching country states')
+      return response.badRequest(getErrorObject(error))
     }
   }
 

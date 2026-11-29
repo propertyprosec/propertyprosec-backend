@@ -11,7 +11,7 @@ export default class StatesController {
         key: 'states',
         factory: async () => {
           const result = await State.query()
-            .where('countryCode', 'af')
+            .where('countryId', 161)
             .preload('cities')
             .orderBy('name', 'asc')
           return result.map((r) => r.toJSON())

@@ -1,7 +1,10 @@
-import { getErrorObject } from '#helpers/error'
+import { getErrorObject, getErrorStatus } from '#helpers/error'
 import { mergeJsonMeta, parseJsonObject } from '#helpers/general'
 import { buildFileMetaWithCaption, updateExistingFilesCaptions } from '#helpers/file'
 import Property from '#models/property'
+import PropertyPurchase from '#models/property_purchase'
+import AffiliateProperty from '#models/affiliate_property'
+import Setting from '#models/setting'
 import { createPropertyValidator, updatePropertyValidator } from '#validators/property'
 import type { HttpContext } from '@adonisjs/core/http'
 import FilesService from '#services/files'
@@ -95,16 +98,21 @@ export default class PropertiesController {
           : null
 
       const planName = userPlan?.plan?.name || 'FREE'
-      const propertyLimit = SubscriptionLifecycleService.getPostLimit(planName)
+      const propertyLimit =
+        authenticatedUser.role === 'admin' && !targetUserId
+          ? Infinity
+          : SubscriptionLifecycleService.getPostLimit(planName)
 
-      if (currentPropertyCount[0].$extras.total >= propertyLimit) {
+      if (Number(currentPropertyCount[0].$extras.total) >= propertyLimit) {
         return response.forbidden({
           success: false,
           message: `You have reached your property upload limit (${propertyLimit}). Please upgrade your subscription to upload more properties.`,
         })
       }
 
-      const isSubscribed = targetUserSubscriptionStatus === 'active'
+      const isSubscribed =
+        targetUserSubscriptionStatus === 'active' ||
+        (authenticatedUser.role === 'admin' && !targetUserId)
       const { files, fileCaptions, existingFileCaptions: _, ...payload } =
         await request.validateUsing(createPropertyValidator)
       const fileCaptionsMap = parseJsonObject(fileCaptions)
@@ -131,13 +139,13 @@ export default class PropertiesController {
         }
 
         for (const file of files) {
-          if (file.type?.startsWith('video/') && !isSubscribed) {
+          if ((file.type === 'video' || file.type?.startsWith('video/')) && !isSubscribed) {
             return response.forbidden({
               success: false,
               message: 'Only subscribed users can upload videos.',
             })
           }
-          if (file.type === 'image' && file.size > 5 * 1024 * 1024) {
+          if ((file.type === 'image' || file.type?.startsWith('image/')) && file.size > 5 * 1024 * 1024) {
             return response.badRequest({
               success: false,
               message: 'Image file size should not exceed 5mb',
@@ -164,7 +172,7 @@ export default class PropertiesController {
             toilets: payload.toilets ?? 0,
             append: payload.append,
             meta: mergeJsonMeta(null, payload.meta),
-            status: 'draft',
+            status: authenticatedUser.role === 'admin' ? 'published' : 'draft',
             userId: targetUserIdForProperty,
             availability: 'available',
             views: 0,
@@ -174,9 +182,9 @@ export default class PropertiesController {
 
           const uploadedFiles = validResults.map(({ filename, url, metaData }) => {
             let fileType: 'image' | 'video' | 'other' = 'other'
-            if (metaData.type.startsWith('image/')) {
+            if (metaData.type === 'image' || metaData.type.startsWith('image/')) {
               fileType = 'image'
-            } else if (metaData.type.startsWith('video/')) {
+            } else if (metaData.type === 'video' || metaData.type.startsWith('video/')) {
               fileType = 'video'
             }
             return {
@@ -205,17 +213,20 @@ export default class PropertiesController {
 
           logger.info('Property created successfully')
 
-          // Send email notification to the property owner
+          // Send email notification to the property owner if listing notifications are enabled
           const propertyOwner = await User.findOrFail(targetUserIdForProperty)
+          const ownerSetting = await Setting.findBy('userId', propertyOwner.id)
 
-          await mail.send(
-            new PropertyCreatedNotification({
-              userEmail: propertyOwner.email,
-              userName: propertyOwner.fullName || propertyOwner.email,
-              propertyTitle: property.title,
-              propertyId: property.id,
-            })
-          )
+          if (!ownerSetting || ownerSetting.emailNotificationsListingUpdates !== false) {
+            await mail.send(
+              new PropertyCreatedNotification({
+                userEmail: propertyOwner.email,
+                userName: propertyOwner.fullName || propertyOwner.email,
+                propertyTitle: property.title,
+                propertyId: property.id,
+              })
+            )
+          }
 
           return response.created({
             success: true,
@@ -223,7 +234,7 @@ export default class PropertiesController {
             data: property,
           })
         } catch (error) {
-          return response.badRequest(getErrorObject(error))
+          return response.status(getErrorStatus(error)).send(getErrorObject(error))
         }
       }
 
@@ -232,7 +243,7 @@ export default class PropertiesController {
         message: 'Property images are required',
       })
     } catch (error) {
-      return response.badRequest(getErrorObject(error))
+      return response.status(getErrorStatus(error)).send(getErrorObject(error))
     }
   }
 
@@ -251,14 +262,26 @@ export default class PropertiesController {
           })
         })
         .preload('files')
-        .preload('user')
+        .preload('user', (u) => {
+          u.select([
+            'id',
+            'fullName',
+            'email',
+            'role',
+            'avatarUrl',
+            'businessName',
+            'isVerified',
+            'createdAt',
+            'updatedAt',
+          ])
+        })
         .preload('category')
         .preload('state')
         .preload('city')
         .firstOrFail()
 
       if (property.status === 'published' && property.userId !== auth.user?.id) {
-        await property.merge({ views: property.views + 1 }).save()
+        await property.merge({ views: Number(property.views || 0) + 1 }).save()
       }
       logger.info('Property fetched successfully')
 
@@ -312,13 +335,13 @@ export default class PropertiesController {
 
       if (payload.files && Array.isArray(payload.files)) {
         for (const file of payload.files) {
-          if (file.type?.startsWith('video/') && !isSubscribed) {
+          if ((file.type === 'video' || file.type?.startsWith('video/')) && !isSubscribed) {
             return response.forbidden({
               success: false,
               message: 'Only subscribed users can upload videos.',
             })
           }
-          if (file.type?.startsWith('image/') && file.size > 5 * 1024 * 1024) {
+          if ((file.type === 'image' || file.type?.startsWith('image/')) && file.size > 5 * 1024 * 1024) {
             return response.badRequest({
               success: false,
               message: 'Image file size should not exceed 5MB',
@@ -353,9 +376,9 @@ export default class PropertiesController {
 
         validResults.forEach(({ filename, url, metaData }) => {
           let fileType: 'image' | 'video' | 'other' = 'other'
-          if (metaData.type.startsWith('image/')) {
+          if (metaData.type === 'image' || metaData.type.startsWith('image/')) {
             fileType = 'image'
-          } else if (metaData.type.startsWith('video/')) {
+          } else if (metaData.type === 'video' || metaData.type.startsWith('video/')) {
             fileType = 'video'
           }
           uploadedFiles.push({
@@ -410,7 +433,7 @@ export default class PropertiesController {
         existingFileCaptions: ____,
         ...restPayload
       } = payload
-      if (property.status === 'rejected' && user.role !== 'admin') {
+      if ((property.status === 'rejected' || property.status === 'published') && user.role !== 'admin') {
         property.status = 'draft'
       }
       await property
@@ -430,7 +453,7 @@ export default class PropertiesController {
       })
     } catch (error) {
       logger.error(error)
-      return response.badRequest(getErrorObject(error))
+      return response.status(getErrorStatus(error)).send(getErrorObject(error))
     }
   }
 
@@ -535,8 +558,19 @@ export default class PropertiesController {
       }
 
       // Delete associated files and inspections first
-      await property.related('files').query().delete()
+      const existingFiles = await property.related('files').query()
+      for (const file of existingFiles) {
+        try {
+          await aws.deleteFile(file.fileName)
+        } catch {}
+        await file.delete()
+      }
       await property.related('inspections').query().delete()
+      await AffiliateProperty.query().where('propertyId', property.id).delete()
+      await PropertyPurchase.query()
+        .where('propertyId', property.id)
+        .whereIn('purchaseStatus', ['CANCELLED', 'REFUNDED'])
+        .delete()
 
       await property.delete()
       logger.info('Property deleted successfully')
@@ -545,7 +579,7 @@ export default class PropertiesController {
         message: 'Property deleted successfully',
       })
     } catch (error) {
-      response.badRequest(getErrorObject(error))
+      return response.status(getErrorStatus(error)).send(getErrorObject(error))
     }
   }
 

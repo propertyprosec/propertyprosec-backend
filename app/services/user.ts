@@ -8,7 +8,7 @@ import { DateTime } from 'luxon'
 import logger from '@adonisjs/core/services/logger'
 
 export default class UserService {
-  static async verifyEmail(user: User) {
+  static async verifyEmail(user: User, purpose: string = 'verify_email') {
     const otp = customAlphabet(RANDOM_OTP_NUMBERS, OTP_LENGTH)()
     const expiresAt = DateTime.now().plus({ seconds: FIXED_TIME_VALUES.TWENTY_MINUTES })
 
@@ -22,6 +22,8 @@ export default class UserService {
       userId: user.id,
       expiresAt,
       code: otp,
+      purpose,
+      attempts: 0,
     })
 
     try {

@@ -126,10 +126,7 @@ export default class CitiesController {
 
   public async getCitiesByCountry({ params, response, logger }: HttpContext) {
     try {
-      // const { countryId } = params
-        console.log('countryId', params.id)
-        // return
-      const cities = await City.query().where('country_id', params.id ).orderBy('name', 'asc')
+      const cities = await City.query().where('state_id', params.id).orderBy('name', 'asc')
 
       logger.info('Cities fetched successfully')
 

@@ -91,6 +91,7 @@ export default class FilesService {
   static async deleteProfileFile(fileId: string) {
     try {
       const file = await ProfileFile.findOrFail(fileId)
+      await aws.deleteFile(file.fileName)
       await file.delete()
       logger.info('File deleted successfully: %s')
     } catch (error) {

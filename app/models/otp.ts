@@ -14,6 +14,12 @@ export default class Otp extends BaseModel {
   @column()
   declare code: string
 
+  @column()
+  declare purpose: string
+
+  @column()
+  declare attempts: number
+
   @column.dateTime()
   declare expiresAt: DateTime
 

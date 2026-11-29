@@ -1,6 +1,7 @@
 import { getErrorObject } from '#helpers/error'
 import CoInvestmentProject from '#models/co_investment_project'
 import CoInvestmentShare from '#models/co_investment_share'
+import Payment from '#models/payment'
 import type { HttpContext } from '@adonisjs/core/http'
 import db from '@adonisjs/lucid/services/db'
 import vine from '@vinejs/vine'
@@ -90,14 +91,26 @@ export default class CoInvestmentsController {
         .preload('creator', (u) => u.select('id', 'fullName', 'email', 'role'))
         .preload('property')
         .preload('shares', (s) => {
-          s.preload('investor', (u) => u.select('id', 'fullName', 'email'))
+          s.preload('investor', (u) => u.select('id', 'fullName', 'avatarUrl'))
         })
         .firstOrFail()
+
+      const serialized = project.toJSON()
+      if (Array.isArray(serialized.shares)) {
+        serialized.shares = serialized.shares.map((share: any) => {
+          const { amountPaid: _a, paymentReference: _p, ...publicShare } = share
+          if (publicShare.investor) {
+            const { email: _e, ...publicInvestor } = publicShare.investor
+            publicShare.investor = publicInvestor
+          }
+          return publicShare
+        })
+      }
 
       return response.ok({
         success: true,
         message: 'Co-investment project fetched successfully',
-        data: project,
+        data: serialized,
       })
     } catch (error) {
       return response.badRequest(getErrorObject(error))
@@ -203,10 +216,12 @@ export default class CoInvestmentsController {
       )
 
       project.availableSlots = Number(project.availableSlots) - slots
-      project.amountRaised = Math.round((Number(project.amountRaised) + amountPaid) * 100) / 100
       if (project.availableSlots <= 0) {
         project.availableSlots = 0
+        project.amountRaised = Number(project.targetAmount)
         project.status = 'FUNDED'
+      } else {
+        project.amountRaised = Math.round((Number(project.amountRaised) + amountPaid) * 100) / 100
       }
       await project.useTransaction(trx).save()
 
@@ -219,6 +234,26 @@ export default class CoInvestmentsController {
       await auth.authenticate()
       const user = auth.user!
       const payload = await request.validateUsing(investValidator)
+
+      if (!payload.paymentReference) {
+        return response.paymentRequired({
+          success: false,
+          message: 'A verified payment reference is required to acquire co-ownership slots.',
+        })
+      }
+
+      const verifiedPayment = await Payment.query()
+        .where('reference', payload.paymentReference)
+        .where('userId', user.id)
+        .where('status', 'SUCCESS')
+        .first()
+
+      if (!verifiedPayment) {
+        return response.paymentRequired({
+          success: false,
+          message: 'Payment has not been verified for this co-investment request.',
+        })
+      }
 
       const result = await CoInvestmentsController.recordSlotInvestment({
         projectId: params.id,

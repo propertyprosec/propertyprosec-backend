@@ -117,12 +117,12 @@ export default class SubscriptionLifecycleService {
 
     for (const property of properties) {
       const meta = parseMeta(property.meta)
-      if (meta.archivedBySubscription === true || property.status === 'closed') {
+      if (meta.archivedBySubscription === true) {
         const previousStatus = meta.previousStatus || 'published'
         const { archivedBySubscription: _, previousStatus: __, archivedAt: ___, ...restMeta } =
           meta
         property.status = previousStatus
-        property.meta = Object.keys(restMeta).length ? JSON.stringify(restMeta) : undefined
+        property.meta = (Object.keys(restMeta).length ? JSON.stringify(restMeta) : null) as any
         await property.save()
         restoredCount++
       }
@@ -130,7 +130,7 @@ export default class SubscriptionLifecycleService {
 
     for (const product of products) {
       const meta = parseMeta(product.meta)
-      if (meta.archivedBySubscription === true || product.status === 'closed') {
+      if (meta.archivedBySubscription === true) {
         const previousStatus = meta.previousStatus || 'published'
         const { archivedBySubscription: _, previousStatus: __, archivedAt: ___, ...restMeta } =
           meta
