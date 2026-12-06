@@ -25,7 +25,7 @@ export default class Property extends BaseModel {
   declare categoryId: string
 
   @column()
-  declare type: IPropertyType
+  declare type: IPropertyType | string
 
   @column()
   declare bedrooms: number
@@ -80,6 +80,12 @@ export default class Property extends BaseModel {
 
   @column()
   declare meta?: string
+
+  @column({ serializeAs: 'featuredOverride' })
+  declare featuredOverride?: 'pinned' | 'excluded' | null
+
+  @column.dateTime({ serializeAs: 'featuredUntil' })
+  declare featuredUntil?: DateTime | null
 
   @column.dateTime({ autoCreate: true })
   declare createdAt: DateTime

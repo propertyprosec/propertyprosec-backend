@@ -1,5 +1,6 @@
 import { NIGERIA_COUNTRY_ID } from '#constants/general'
 import { LOAN_FLOW_CONFIG } from '#constants/loan_config'
+import PlatformSettingsService from '#services/platform_settings'
 import { errorResponse, getErrorObject } from '#helpers/error'
 import { calculateLoanDetails, calculateOutstandingBalance, parseLoanDuration } from '#helpers/loan'
 import { ILoanAmount, ILoanDuration, ILoanFileType } from '#interfaces/loan'
@@ -74,6 +75,7 @@ export default class LoansController {
     try {
       await auth.authenticate()
       const user = auth.user!
+      const loanSettings = (await PlatformSettingsService.getAll()).loans
 
       const [existingActiveLoan, loanRequest] = await Promise.all([
         Loan.query()
@@ -106,7 +108,7 @@ export default class LoansController {
         if (
           loanRequest.amount &&
           loanRequest.duration &&
-          (!LOAN_FLOW_CONFIG.simplifiedMode || Boolean(loanRequest.reasonForLoanRequest))
+          (!loanSettings.simplifiedMode || Boolean(loanRequest.reasonForLoanRequest))
         ) {
           completedSteps.push(1)
         }
@@ -160,8 +162,11 @@ export default class LoansController {
           draft,
           previousData,
           config: {
-            simplifiedMode: LOAN_FLOW_CONFIG.simplifiedMode,
-            disbursementTarget: LOAN_FLOW_CONFIG.disbursementTarget,
+            simplifiedMode: loanSettings.simplifiedMode,
+            disbursementTarget: loanSettings.disbursementTarget,
+            interestRatePercent: loanSettings.interestRatePercent,
+            allowedAmounts: loanSettings.allowedAmounts,
+            allowedDurations: loanSettings.allowedDurations,
           },
         },
       })
@@ -190,6 +195,25 @@ export default class LoansController {
       allFiles.personalImages = [allFiles.personalImages]
     }
     const payload = await request.validateUsing(personalInfoValidator)
+    const loanSettings = (await PlatformSettingsService.getAll()).loans
+    const numericAmount = Number(payload.amount)
+    const amountAllowed =
+      loanSettings.allowedAmounts.includes(String(payload.amount)) ||
+      (Number.isFinite(numericAmount) &&
+        numericAmount >= loanSettings.minAmount &&
+        numericAmount <= loanSettings.maxAmount)
+    if (!amountAllowed) {
+      return response.badRequest(
+        errorResponse(
+          `Selected loan amount (${payload.amount}) is not within the currently active loan tiers.`
+        )
+      )
+    }
+    if (!loanSettings.allowedDurations.includes(String(payload.duration))) {
+      return response.badRequest(
+        errorResponse(`Selected loan duration (${payload.duration}) is not currently supported.`)
+      )
+    }
     const normalizedNationality =
       payload.nationality === NIGERIA_COUNTRY_ID ? 'Nigeria' : payload.nationality
 
@@ -459,8 +483,9 @@ export default class LoansController {
       Landlord.query().where('contextId', loanRequest.id).where('contextType', 'loan').first(),
     ])
 
+    const loanSettings = (await PlatformSettingsService.getAll()).loans
     const requiresLandlord =
-      !LOAN_FLOW_CONFIG.simplifiedMode || LOAN_FLOW_CONFIG.disbursementTarget === 'landlord'
+      !loanSettings.simplifiedMode || loanSettings.disbursementTarget === 'landlord'
 
     if (
       !bankStep ||
@@ -493,14 +518,14 @@ export default class LoansController {
       userId: user.id,
       loanAmount: loanRequest.amount as ILoanAmount,
       loanDuration: loanRequest.duration as ILoanDuration,
-      interestRate: LOAN_FLOW_CONFIG.interestRatePercent,
+      interestRate: loanSettings.interestRatePercent ?? LOAN_FLOW_CONFIG.interestRatePercent,
       loanStatus: 'pending',
       reasonForFunds: loanRequest.reasonForLoanRequest || '',
       hasCompletedForm: true,
       meta: JSON.stringify({
         loanRequestId: loanRequest.id,
-        disbursementTarget: LOAN_FLOW_CONFIG.disbursementTarget,
-        applicationMode: LOAN_FLOW_CONFIG.simplifiedMode ? 'simplified' : 'full',
+        disbursementTarget: loanSettings.disbursementTarget,
+        applicationMode: loanSettings.simplifiedMode ? 'simplified' : 'full',
       }),
     })
 

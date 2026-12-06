@@ -1,6 +1,7 @@
-import { propertyCommission } from '#helpers/general'
+import { parseJsonObject, propertyCommission } from '#helpers/general'
 import AffiliateProperty from '#models/affiliate_property'
 import Property from '#models/property'
+import PlatformSettingsService from '#services/platform_settings'
 import SubscriptionLifecycleService from '#services/subscription_lifecycle'
 
 interface PropertyFilters {
@@ -35,6 +36,7 @@ export default class PropertyService {
   }
 
   static async fetchProperties({ page, limit, filters, isAdmin }: FetchPropertiesOptions) {
+    const settings = await PlatformSettingsService.getAll()
     try {
       await SubscriptionLifecycleService.processExpiredSubscriptions()
     } catch {}
@@ -224,7 +226,10 @@ export default class PropertyService {
                           price: property.user.subscription.plan.price,
                           currency: property.user.subscription.plan.currency,
                           features: property.user.subscription.plan.features,
-                          maxProperties: property.user.subscription.plan.maxProperties,
+                          postLimit: property.user.subscription.plan.postLimit,
+                          rankPriority: property.user.subscription.plan.rankPriority,
+                          frontPageEligible: property.user.subscription.plan.frontPageEligible,
+                          allowVideo: property.user.subscription.plan.allowVideo,
                           isActive: property.user.subscription.plan.isActive,
                           createdAt: property.user.subscription.plan.createdAt,
                           updatedAt: property.user.subscription.plan.updatedAt,
@@ -238,6 +243,7 @@ export default class PropertyService {
           ? {
               id: property.category.id,
               name: property.category.name,
+              meta: property.category.meta,
             }
           : null,
         state: property.state
@@ -254,37 +260,72 @@ export default class PropertyService {
           : null,
       }
 
-      const activePlanName =
+      const activePlan =
         cleanProperty.user?.subscriptionStatus === 'active'
-          ? cleanProperty.user?.subscription?.plan?.name || null
+          ? cleanProperty.user?.subscription?.plan || null
           : null
+      const activePlanName = activePlan?.name?.toUpperCase?.() || null
+
       let rankScore = 4
       let isFrontPage = false
 
-      if (activePlanName === 'BRONZE' || activePlanName === 'UNLIMITED') {
-        rankScore = 1
+      if (activePlan) {
+        if (typeof activePlan.rankPriority === 'number') {
+          rankScore = activePlan.rankPriority
+        } else if (activePlanName === 'BRONZE' || activePlanName === 'UNLIMITED') {
+          rankScore = 1
+        } else if (activePlanName === 'SILVER' || activePlanName === 'PLATINUM') {
+          rankScore = 2
+        } else if (activePlanName === 'GOLD') {
+          rankScore = 3
+        }
+
+        if (typeof activePlan.frontPageEligible === 'boolean') {
+          isFrontPage = activePlan.frontPageEligible
+        } else if (activePlanName === 'BRONZE' || activePlanName === 'UNLIMITED') {
+          isFrontPage = true
+        }
+      }
+
+      // Apply admin front-page merchandising overrides
+      const override = property.featuredOverride || null
+      const untilValid =
+        !property.featuredUntil || new Date(String(property.featuredUntil)).getTime() > Date.now()
+      if (override === 'pinned' && untilValid) {
         isFrontPage = true
-      } else if (activePlanName === 'SILVER' || activePlanName === 'PLATINUM') {
-        rankScore = 2
-      } else if (activePlanName === 'GOLD') {
-        rankScore = 3
-      } else {
-        rankScore = 4
+        rankScore = Math.min(rankScore, 0)
+      } else if (override === 'excluded') {
+        isFrontPage = false
       }
 
       const inAffiliateShop = affiliateShopIds.has(cleanProperty.id)
       if (inAffiliateShop) {
-        rankScore = 0
+        rankScore = Math.min(rankScore, 0)
       }
 
       const commission = propertyCommission(
         Number(cleanProperty.price || 0),
         cleanProperty.categoryId,
-        cleanProperty.category?.name
+        cleanProperty.category?.name,
+        cleanProperty.category?.meta
       )
+
+      const propMeta = parseJsonObject(cleanProperty.meta)
+      const catMeta = parseJsonObject(cleanProperty.category?.meta)
+      const inspectionFee =
+        Number(propMeta.inspectionFee) > 0
+          ? Number(propMeta.inspectionFee)
+          : Number(catMeta.inspectionFee) > 0
+            ? Number(catMeta.inspectionFee)
+            : Number(settings.inspection.categoryOverrides?.[cleanProperty.categoryId]) > 0
+              ? Number(settings.inspection.categoryOverrides[cleanProperty.categoryId])
+              : settings.inspection.defaultFeeNgn
 
       return {
         ...cleanProperty,
+        featuredOverride: override,
+        featuredUntil: property.featuredUntil ?? null,
+        inspectionFee,
         commission,
         inAffiliateShop,
         isFrontPage,

@@ -1,9 +1,10 @@
 import { DateTime } from 'luxon'
-import { BaseModel, beforeCreate, beforeUpdate, column, hasOne } from '@adonisjs/lucid/orm'
+import { BaseModel, beforeCreate, beforeUpdate, belongsTo, column, hasMany } from '@adonisjs/lucid/orm'
 import { v4 as uuidv4 } from 'uuid'
 import string from '@adonisjs/core/helpers/string'
 import Category from './category.js'
-import type { HasOne } from '@adonisjs/lucid/types/relations'
+import Product from './product.js'
+import type { BelongsTo, HasMany } from '@adonisjs/lucid/types/relations'
 import type { IStatus } from '#interfaces/general'
 
 export default class Subcategory extends BaseModel {
@@ -30,6 +31,9 @@ export default class Subcategory extends BaseModel {
 
   @column()
   declare slug: string
+
+  @column({ serializeAs: 'sortOrder' })
+  declare sortOrder: number
 
   @column.dateTime({ autoCreate: true })
   declare createdAt: DateTime
@@ -76,6 +80,9 @@ export default class Subcategory extends BaseModel {
     model.slug = slug
   }
 
-  @hasOne(() => Category)
-  declare category: HasOne<typeof Category>
+  @belongsTo(() => Category)
+  declare category: BelongsTo<typeof Category>
+
+  @hasMany(() => Product, { foreignKey: 'subcategoryId' })
+  declare products: HasMany<typeof Product>
 }

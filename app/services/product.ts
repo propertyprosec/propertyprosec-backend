@@ -1,6 +1,7 @@
 import { productCommission } from '#helpers/general'
 import AffiliateProduct from '#models/affiliate_product'
 import Product from '#models/product'
+import PlatformSettingsService from '#services/platform_settings'
 import SubscriptionLifecycleService from '#services/subscription_lifecycle'
 
 export interface ProductFilters {
@@ -42,6 +43,7 @@ export default class ProductService {
   }
 
   static async fetchProducts({ page, limit, filters, isAdmin }: FetchProductsOptions) {
+    await PlatformSettingsService.getAll()
     try {
       await SubscriptionLifecycleService.processExpiredSubscriptions()
     } catch {}
@@ -198,30 +200,52 @@ export default class ProductService {
       const defaultImageUrl =
         product.defaultImageUrl || product.files?.[0]?.fileUrl || null
 
-      const activePlanName =
+      const activePlan =
         product.user?.subscriptionStatus === 'active'
-          ? product.user?.subscription?.plan?.name || null
+          ? product.user?.subscription?.plan || null
           : null
+      const activePlanName = activePlan?.name?.toUpperCase?.() || null
       let rankScore = 4
       let isFrontPage = false
 
-      if (activePlanName === 'BRONZE' || activePlanName === 'UNLIMITED') {
-        rankScore = 1
+      if (activePlan) {
+        if (typeof activePlan.rankPriority === 'number') {
+          rankScore = activePlan.rankPriority
+        } else if (activePlanName === 'BRONZE' || activePlanName === 'UNLIMITED') {
+          rankScore = 1
+        } else if (activePlanName === 'SILVER' || activePlanName === 'PLATINUM') {
+          rankScore = 2
+        } else if (activePlanName === 'GOLD') {
+          rankScore = 3
+        }
+
+        if (typeof activePlan.frontPageEligible === 'boolean') {
+          isFrontPage = activePlan.frontPageEligible
+        } else if (activePlanName === 'BRONZE' || activePlanName === 'UNLIMITED') {
+          isFrontPage = true
+        }
+      }
+
+      const override = product.featuredOverride || null
+      const untilValid =
+        !product.featuredUntil || new Date(String(product.featuredUntil)).getTime() > Date.now()
+      if (override === 'pinned' && untilValid) {
         isFrontPage = true
-      } else if (activePlanName === 'SILVER' || activePlanName === 'PLATINUM') {
-        rankScore = 2
-      } else if (activePlanName === 'GOLD') {
-        rankScore = 3
-      } else {
-        rankScore = 4
+        rankScore = Math.min(rankScore, 0)
+      } else if (override === 'excluded') {
+        isFrontPage = false
       }
 
       const inAffiliateShop = affiliateShopIds.has(product.id)
       if (inAffiliateShop) {
-        rankScore = 0
+        rankScore = Math.min(rankScore, 0)
       }
 
-      const commission = productCommission(Number(product.price || 0))
+      const commission = productCommission(
+        Number(product.price || 0),
+        product.categoryId,
+        product.category?.meta
+      )
 
       return {
         ...product,

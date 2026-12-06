@@ -26,6 +26,8 @@ const AffiliatesController = () => import('#controllers/affiliates_controller')
 const CitiesController = () => import('#controllers/cities_controller')
 const SubscriptionsController = () => import('#controllers/subscriptions_controller')
 const AdminController = () => import('#controllers/admin_controller')
+const AdminOperationsController = () => import('#controllers/admin_operations_controller')
+const PlatformSettingsController = () => import('#controllers/platform_settings_controller')
 const InvoicesController = () => import('#controllers/invoices_controller')
 const SettingsController = () => import('#controllers/settings_controller')
 const InspectionDetailsController = () => import('#controllers/inspection_details_controller')
@@ -56,8 +58,59 @@ router
       })
       .prefix('auth')
 
+    router.get('/config/public', [PlatformSettingsController, 'publicConfig'])
+
     router
       .group(() => {
+        router.get('/overview', [AdminOperationsController, 'overview'])
+        router.get('/audit-logs', [AdminOperationsController, 'auditLogs'])
+
+        // Platform Settings
+        router.get('/platform-settings', [PlatformSettingsController, 'adminShow'])
+        router.patch('/platform-settings/:section', [PlatformSettingsController, 'adminUpdate'])
+
+        // Subscription Plans & Manual Grants
+        router.get('/plans', [PlansContoller, 'adminIndex'])
+        router.post('/plans', [PlansContoller, 'store'])
+        router.patch('/plans/:id', [PlansContoller, 'update'])
+        router.delete('/plans/:id', [PlansContoller, 'destroy'])
+        router.post('/users/:userId/subscription', [PlansContoller, 'grantUserSubscription'])
+
+        // Categories & Subcategories
+        router.get('/categories', [CategoriesController, 'adminIndex'])
+        router.post('/categories', [CategoriesController, 'store'])
+        router.patch('/categories/:id', [CategoriesController, 'update'])
+        router.delete('/categories/:id', [CategoriesController, 'destroy'])
+        router.post('/categories/:categoryId/subcategories', [
+          CategoriesController,
+          'storeSubcategory',
+        ])
+        router.post('/subcategories', [CategoriesController, 'storeSubcategory'])
+        router.patch('/subcategories/:id', [CategoriesController, 'updateSubcategory'])
+        router.delete('/subcategories/:id', [CategoriesController, 'destroySubcategory'])
+
+        // Merchandising & Pricing Overrides
+        router.patch('/properties/:id/merchandising', [
+          AdminOperationsController,
+          'updatePropertyMerchandising',
+        ])
+        router.patch('/products/:id/merchandising', [
+          AdminOperationsController,
+          'updateProductMerchandising',
+        ])
+
+        // Operational Queues: Withdrawals, Invoices, Co-Investments, Admin Roles
+        router.get('/withdrawals', [AdminOperationsController, 'listWithdrawals'])
+        router.patch('/withdrawals/:id/approve', [AdminOperationsController, 'approveWithdrawal'])
+        router.patch('/withdrawals/:id/reject', [AdminOperationsController, 'rejectWithdrawal'])
+        router.get('/invoices', [AdminOperationsController, 'listInvoices'])
+        router.get('/co-investments', [AdminOperationsController, 'listCoInvestments'])
+        router.patch('/co-investments/:id/status', [
+          AdminOperationsController,
+          'updateCoInvestmentStatus',
+        ])
+        router.patch('/users/:userId/role', [AdminOperationsController, 'updateAdminRole'])
+
         router.get('/users', [AdminController, 'fetchAllUsers'])
         router.get('/properties', [AdminController, 'fetchProperties'])
         router.get('/products', [AdminController, 'fetchProducts'])
@@ -203,6 +256,8 @@ router
     router
       .group(() => {
         router.get('/', [PlansContoller, 'index'])
+        router.get('/:id', [PlansContoller, 'show'])
+        router.patch('/:id', [PlansContoller, 'update'])
       })
       .use(middleware.auth())
       .prefix('plans')

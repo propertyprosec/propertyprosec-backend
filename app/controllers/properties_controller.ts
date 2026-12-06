@@ -20,6 +20,7 @@ import PropertyCreatedNotification from '#mails/property_created_notification'
 import PropertyPublishedNotification from '#mails/property_published_notification'
 import PropertyRejectedNotification from '#mails/property_rejected_notification'
 import PropertyService from '#services/property'
+import PlatformSettingsService from '#services/platform_settings'
 import SubscriptionLifecycleService from '#services/subscription_lifecycle'
 
 export default class PropertiesController {
@@ -97,11 +98,10 @@ export default class PropertiesController {
           ? await Subscription.query().where('id', targetUserSubscriptionId).preload('plan').first()
           : null
 
-      const planName = userPlan?.plan?.name || 'FREE'
       const propertyLimit =
         authenticatedUser.role === 'admin' && !targetUserId
           ? Infinity
-          : SubscriptionLifecycleService.getPostLimit(planName)
+          : await SubscriptionLifecycleService.resolveEffectivePostLimit(userPlan?.plan)
 
       if (Number(currentPropertyCount[0].$extras.total) >= propertyLimit) {
         return response.forbidden({
@@ -113,6 +113,9 @@ export default class PropertiesController {
       const isSubscribed =
         targetUserSubscriptionStatus === 'active' ||
         (authenticatedUser.role === 'admin' && !targetUserId)
+      const canUploadVideo =
+        (authenticatedUser.role === 'admin' && !targetUserId) ||
+        SubscriptionLifecycleService.canUploadVideo(userPlan?.plan, isSubscribed)
       const { files, fileCaptions, existingFileCaptions: _, ...payload } =
         await request.validateUsing(createPropertyValidator)
       const fileCaptionsMap = parseJsonObject(fileCaptions)
@@ -139,10 +142,10 @@ export default class PropertiesController {
         }
 
         for (const file of files) {
-          if ((file.type === 'video' || file.type?.startsWith('video/')) && !isSubscribed) {
+          if ((file.type === 'video' || file.type?.startsWith('video/')) && !canUploadVideo) {
             return response.forbidden({
               success: false,
-              message: 'Only subscribed users can upload videos.',
+              message: 'Your current subscription plan does not include video uploads.',
             })
           }
           if ((file.type === 'image' || file.type?.startsWith('image/')) && file.size > 5 * 1024 * 1024) {
@@ -285,10 +288,19 @@ export default class PropertiesController {
       }
       logger.info('Property fetched successfully')
 
+      const inspectionFee = await PlatformSettingsService.resolveInspectionFee({
+        propertyMeta: property.meta,
+        categoryMeta: property.category?.meta,
+        categoryId: property.categoryId,
+      })
+
       return response.ok({
         success: true,
         message: 'Property fetched successfully',
-        data: property,
+        data: {
+          ...property.toJSON(),
+          inspectionFee,
+        },
       })
     } catch (error) {
       return response.badRequest(getErrorObject(error))
@@ -302,6 +314,12 @@ export default class PropertiesController {
       await bouncer.with('UserPolicy').authorize('canUploadProperties')
 
       const isSubscribed = user.subscriptionStatus === 'active'
+      const userSub =
+        isSubscribed && user.subscriptionId
+          ? await Subscription.query().where('id', user.subscriptionId).preload('plan').first()
+          : null
+      const canUploadVideo =
+        user.role === 'admin' || SubscriptionLifecycleService.canUploadVideo(userSub?.plan, isSubscribed)
 
       const property = await Property.findOrFail(params.id)
 
@@ -335,10 +353,10 @@ export default class PropertiesController {
 
       if (payload.files && Array.isArray(payload.files)) {
         for (const file of payload.files) {
-          if ((file.type === 'video' || file.type?.startsWith('video/')) && !isSubscribed) {
+          if ((file.type === 'video' || file.type?.startsWith('video/')) && !canUploadVideo) {
             return response.forbidden({
               success: false,
-              message: 'Only subscribed users can upload videos.',
+              message: 'Your current subscription plan does not include video uploads.',
             })
           }
           if ((file.type === 'image' || file.type?.startsWith('image/')) && file.size > 5 * 1024 * 1024) {

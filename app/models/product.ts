@@ -84,6 +84,12 @@ export default class Product extends BaseModel {
   @column()
   declare meta?: string | null
 
+  @column({ serializeAs: 'featuredOverride' })
+  declare featuredOverride?: 'pinned' | 'excluded' | null
+
+  @column.dateTime({ serializeAs: 'featuredUntil' })
+  declare featuredUntil?: DateTime | null
+
   @column.dateTime({ autoCreate: true })
   declare createdAt: DateTime
 

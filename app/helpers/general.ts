@@ -1,5 +1,5 @@
 import env from '#start/env'
-import { AFFILIATE_COMMISSION_RATES } from '#constants/general'
+import PlatformSettingsService from '#services/platform_settings'
 import encryption from '@adonisjs/core/services/encryption'
 import { stringify } from 'querystring'
 
@@ -19,24 +19,36 @@ export const generateAuthUrl = (payload: any, key: string, url?: string) => {
 
 export const getAffiliateCommissionRate = (
   categoryId?: string | null,
-  categoryName?: string | null
+  categoryName?: string | null,
+  categoryMeta?: string | Record<string, any> | null,
+  itemType: 'property' | 'product' = 'property'
 ): number => {
-  void categoryId
-  void categoryName
-  return AFFILIATE_COMMISSION_RATES.SALE
+  return PlatformSettingsService.resolveAffiliateRateSync({
+    itemType,
+    categoryId,
+    categoryName,
+    categoryMeta,
+  })
 }
 
 export const propertyCommission = (
   price: number,
   categoryId?: string | null,
-  categoryName?: string | null
+  categoryName?: string | null,
+  categoryMeta?: string | Record<string, any> | null
 ): number => {
-  const rate = getAffiliateCommissionRate(categoryId, categoryName)
+  const rate = getAffiliateCommissionRate(categoryId, categoryName, categoryMeta, 'property')
   return Number(price || 0) * rate
 }
 
-export const productCommission = (price: number): number =>
-  Number(price || 0) * AFFILIATE_COMMISSION_RATES.PRODUCT
+export const productCommission = (
+  price: number,
+  categoryId?: string | null,
+  categoryMeta?: string | Record<string, any> | null
+): number => {
+  const rate = getAffiliateCommissionRate(categoryId, null, categoryMeta, 'product')
+  return Number(price || 0) * rate
+}
 
 export const parseJsonObject = (raw?: string | null): Record<string, any> => {
   if (!raw || typeof raw !== 'string') return {}
@@ -66,4 +78,3 @@ export const mergeJsonMeta = (
   }
   return Object.keys(merged).length > 0 ? JSON.stringify(merged) : undefined
 }
-

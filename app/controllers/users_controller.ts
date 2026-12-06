@@ -1,4 +1,5 @@
 import { getErrorObject, getErrorStatus } from '#helpers/error'
+import { resolveAdminPermissions, resolveAdminSubRole } from '#helpers/admin_permissions'
 import User from '#models/user'
 import Otp from '#models/otp'
 import UserService from '#services/user'
@@ -36,10 +37,22 @@ export default class UsersController {
         })
         .first()
 
+      const serializedUser = user
+        ? {
+            ...user.toJSON(),
+            ...(user.role === 'admin'
+              ? {
+                  resolvedAdminRole: resolveAdminSubRole(user),
+                  resolvedAdminPermissions: resolveAdminPermissions(user),
+                }
+              : {}),
+          }
+        : null
+
       return response.ok({
         success: true,
         message: 'User data fetched successfully',
-        data: user,
+        data: serializedUser,
       })
     } catch (error) {
       logger.error(error)

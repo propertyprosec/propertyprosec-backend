@@ -122,6 +122,17 @@ export default class extends BaseSeeder {
     for (const plan of plans) {
       // Create a consistent seed for UUID generation
       const planSeed = `${plan.name}-${plan.duration}-${plan.price}`
+      const upperName = plan.name.toUpperCase()
+      const postLimit =
+        upperName === 'FREE'
+          ? 5
+          : upperName === 'GOLD'
+            ? 30
+            : upperName === 'SILVER'
+              ? 70
+              : null
+      const rankPriority =
+        upperName === 'BRONZE' ? 1 : upperName === 'SILVER' ? 2 : upperName === 'GOLD' ? 3 : 4
 
       await Plan.updateOrCreate(
         {
@@ -136,6 +147,12 @@ export default class extends BaseSeeder {
           currency: plan.currency as AcceptedCurrencies,
           duration: plan.duration,
           order: plan.order,
+          postLimit,
+          rankPriority,
+          frontPageEligible: upperName === 'BRONZE',
+          allowVideo: upperName !== 'FREE',
+          isPopular: upperName === 'GOLD',
+          isActive: true,
         }
       )
     }

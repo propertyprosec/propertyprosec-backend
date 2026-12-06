@@ -1,6 +1,5 @@
 import { ACCEPTED_IMAGE_TYPES } from '#constants/general'
 import vine from '@vinejs/vine'
-import { PROPERTY_TYPE_ENUMS } from '../interfaces/property.js'
 import { CURRENCIES_ENUM } from '#interfaces/payment'
 import { ACCEPTED_VIDEO_TYPES } from '../constants/general.js'
 
@@ -8,7 +7,7 @@ export const createPropertyValidator = vine.compile(
   vine.object({
     title: vine.string().minLength(3),
     description: vine.string().minLength(10),
-    type: vine.enum(PROPERTY_TYPE_ENUMS),
+    type: vine.string().trim().minLength(2).maxLength(80),
     price: vine.number().positive().min(1),
     currency: vine.enum(CURRENCIES_ENUM),
     address: vine.string(),
@@ -49,7 +48,7 @@ export const updatePropertyValidator = vine.compile(
     .object({
       title: vine.string().minLength(3),
       description: vine.string().minLength(10),
-      type: vine.enum(PROPERTY_TYPE_ENUMS),
+      type: vine.string().trim().minLength(2).maxLength(80),
       price: vine.number(),
       currency: vine.enum(CURRENCIES_ENUM),
       address: vine.string(),

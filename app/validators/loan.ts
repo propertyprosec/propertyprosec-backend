@@ -1,5 +1,4 @@
 import { ACCEPTED_IMAGE_TYPES } from '#constants/general'
-import { LOAN_FLOW_CONFIG } from '#constants/loan_config'
 import vine from '@vinejs/vine'
 
 // Common validation rules
@@ -29,8 +28,8 @@ export const personalInfoValidator = vine.compile(
 
     // [REVERT_LEGACY_LOAN_FIELD] Legacy amount enum:
     // amount: vine.enum(['1000', '5000', '10000', '20000', '30000', '40000', '50000', '100000']),
-    amount: vine.enum([...LOAN_FLOW_CONFIG.allowedAmounts]),
-    duration: vine.enum(['1 month', '3 months', '6 months', '12 months']),
+    amount: vine.string().trim().minLength(1),
+    duration: vine.string().trim().minLength(1),
 
     // [REVERT_LEGACY_LOAN_FIELD] Legacy required personalImages:
     // personalImages: vine.array(

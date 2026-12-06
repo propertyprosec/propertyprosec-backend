@@ -117,12 +117,18 @@ export function calculateOutstandingBalance(
 }
 
 export function parseLoanDuration(duration: string): number {
+  if (!duration) return 1
   const durationMap: Record<string, number> = {
     '1 month': 1,
     '3 months': 3,
     '6 months': 6,
     '12 months': 12,
   }
-
-  return durationMap[duration] || 1
+  if (durationMap[duration]) return durationMap[duration]
+  const match = String(duration).match(/(\d+)/)
+  if (match) {
+    const parsed = Number(match[1])
+    if (Number.isFinite(parsed) && parsed > 0) return parsed
+  }
+  return 1
 }

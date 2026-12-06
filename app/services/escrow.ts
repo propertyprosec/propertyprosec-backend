@@ -8,6 +8,7 @@ import db from '@adonisjs/lucid/services/db'
 import { DateTime } from 'luxon'
 import { nanoid } from 'nanoid'
 import { ESCROW } from '#constants/escrow'
+import PlatformSettingsService from '#services/platform_settings'
 
 const FINAL = ['RELEASED', 'REFUNDED']
 
@@ -42,8 +43,11 @@ async function creditWallet(
 }
 
 export default class EscrowService {
-  static deadlines() {
-    return DateTime.now().plus({ days: ESCROW.DELIVERY_DAYS })
+  static deadlines(daysOverride?: number) {
+    const defaultDays =
+      PlatformSettingsService.getSnapshot().escrow.channels.product.deliveryDays ||
+      ESCROW.DELIVERY_DAYS
+    return DateTime.now().plus({ days: daysOverride ?? defaultDays })
   }
 
   /** Pay the vendor (and the affiliate, if any). Idempotent. */
@@ -67,7 +71,7 @@ export default class EscrowService {
             status: 'SUCCESS',
             date: DateTime.now().toISO(),
             currency: 'NGN',
-            narration: `Affiliate commission (2.5%): ${order.itemTitle || order.itemId}`,
+            narration: `Affiliate commission: ${order.itemTitle || order.itemId}`,
             providerStatus: 'success',
             provider: 'PAYSTACK',
             reference: 'AFF-' + nanoid(),

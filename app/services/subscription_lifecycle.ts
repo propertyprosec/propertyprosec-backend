@@ -1,3 +1,4 @@
+import Plan from '#models/plan'
 import Product from '#models/product'
 import Property from '#models/property'
 import User from '#models/user'
@@ -25,8 +26,18 @@ function parseEndDate(raw?: string | null): DateTime | null {
 }
 
 export default class SubscriptionLifecycleService {
-  static getPostLimit(planName?: string | null): number {
-    switch (planName?.toUpperCase()) {
+  static getPostLimit(planOrName?: any): number {
+    if (planOrName && typeof planOrName === 'object') {
+      if (planOrName.postLimit === null) {
+        return Infinity
+      }
+      if (typeof planOrName.postLimit === 'number' && Number.isFinite(planOrName.postLimit)) {
+        return planOrName.postLimit
+      }
+      planOrName = planOrName.name
+    }
+
+    switch (String(planOrName || '').toUpperCase()) {
       case 'FREE':
         return 5
       case 'GOLD':
@@ -40,6 +51,32 @@ export default class SubscriptionLifecycleService {
       default:
         return 5
     }
+  }
+
+  static async resolveEffectivePostLimit(plan?: any): Promise<number> {
+    if (plan && typeof plan === 'object') {
+      return this.getPostLimit(plan)
+    }
+    try {
+      const freePlan = await Plan.query()
+        .whereRaw("UPPER(name) = 'FREE'")
+        .where('isActive', true)
+        .orderBy('duration', 'asc')
+        .first()
+      if (freePlan) {
+        return this.getPostLimit(freePlan)
+      }
+    } catch {
+      // fall back to default 5
+    }
+    return 5
+  }
+
+  static canUploadVideo(plan?: any, isSubscribed = false): boolean {
+    if (plan && typeof plan === 'object' && typeof plan.allowVideo === 'boolean') {
+      return plan.allowVideo
+    }
+    return isSubscribed
   }
 
   static async processExpiredSubscriptions(userId?: string) {

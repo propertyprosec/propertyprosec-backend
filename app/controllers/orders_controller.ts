@@ -2,6 +2,8 @@ import { getErrorObject } from '#helpers/error'
 import Order from '#models/order'
 import Property from '#models/property'
 import EscrowService from '#services/escrow'
+import PlatformSettingsService from '#services/platform_settings'
+import AdminAuditService from '#services/admin_audit'
 import { ESCROW } from '#constants/escrow'
 import type { HttpContext } from '@adonisjs/core/http'
 import { DateTime } from 'luxon'
@@ -126,10 +128,14 @@ export default class OrdersController {
           message: 'Cannot mark as delivered after delivery deadline has passed',
         })
       }
+      const settings = await PlatformSettingsService.getAll()
+      const channelKey = order.itemType === 'product' ? 'product' : 'house_sale'
+      const feedbackDays =
+        settings.escrow.channels[channelKey]?.feedbackDays ?? ESCROW.FEEDBACK_DAYS
       order.merge({
         status: 'DELIVERED',
         deliveredAt: DateTime.now(),
-        autoReleaseAt: DateTime.now().plus({ days: ESCROW.FEEDBACK_DAYS }),
+        autoReleaseAt: DateTime.now().plus({ days: feedbackDays }),
       })
       await order.save()
       return response.ok({ success: true, message: 'Marked as delivered', data: order })
@@ -202,6 +208,14 @@ export default class OrdersController {
       const order = await this.adminOrder(ctx)
       const { note } = await ctx.request.validateUsing(noteValidator)
       const result = await EscrowService.release(order.id, 'admin_pay', ctx.auth.user!.id, note)
+      await AdminAuditService.record({
+        ctx,
+        action: 'escrow.released',
+        entityType: 'order',
+        entityId: order.id,
+        summary: `Released escrow payout for order ${order.id} (${order.itemTitle || order.itemType})`,
+        afterState: { status: 'RELEASED', note: note ?? null },
+      })
       return ctx.response.ok({ success: true, message: 'Vendor paid', data: result })
     } catch (error) {
       return ctx.response.badRequest(getErrorObject(error))
@@ -223,6 +237,14 @@ export default class OrdersController {
         resolutionNote: note ?? null,
       })
       await order.save()
+      await AdminAuditService.record({
+        ctx,
+        action: 'escrow.withheld',
+        entityType: 'order',
+        entityId: order.id,
+        summary: `Withheld escrow payout for order ${order.id}`,
+        afterState: { status: 'WITHHELD', note: note ?? null },
+      })
       return ctx.response.ok({ success: true, message: 'Payout withheld', data: order })
     } catch (error) {
       return ctx.response.badRequest(getErrorObject(error))
@@ -235,6 +257,14 @@ export default class OrdersController {
       const order = await this.adminOrder(ctx)
       const { note } = await ctx.request.validateUsing(noteValidator)
       const result = await EscrowService.refund(order.id, 'admin_refund', ctx.auth.user!.id, note)
+      await AdminAuditService.record({
+        ctx,
+        action: 'escrow.refunded',
+        entityType: 'order',
+        entityId: order.id,
+        summary: `Refunded buyer for escrow order ${order.id}`,
+        afterState: { status: 'REFUNDED', note: note ?? null },
+      })
       return ctx.response.ok({ success: true, message: 'Buyer refunded', data: result })
     } catch (error) {
       return ctx.response.badRequest(getErrorObject(error))

@@ -26,6 +26,7 @@ import SubscriptionLifecycleService from '#services/subscription_lifecycle'
 import CoInvestmentProject from '#models/co_investment_project'
 import CoInvestmentsController from '#controllers/co_investments_controller'
 import { computeEscrowSplit } from '#helpers/escrow'
+import PlatformSettingsService from '#services/platform_settings'
 import { getDiscountAmount } from '#helpers/payment'
 import Wallet from '#models/wallet'
 import { TransactionMetadata, PaystackMetadata } from '../interfaces/payment.js'
@@ -108,6 +109,7 @@ export default class TransactionsController {
   async initializeTransaction({ auth, response, request, logger }: HttpContext) {
     try {
       await auth.authenticate()
+      await PlatformSettingsService.getAll()
       const { type, callbackUrl, amount, metadata } = request.body()
       const user = auth.user!
 
@@ -157,18 +159,35 @@ export default class TransactionsController {
           transactionMetadata.planId = metadata.planId
           break
         }
-        case 'inspection':
+        case 'inspection': {
           if (!metadata?.propertyId) {
             return response.badRequest({
               success: false,
               message: 'Property ID is required for inspection',
             })
           }
+          const inspectionProperty = await Property.query()
+            .where('id', metadata.propertyId)
+            .preload('category')
+            .first()
+          if (!inspectionProperty) {
+            return response.notFound({
+              success: false,
+              message: 'Property not found for inspection',
+            })
+          }
+          const expectedInspectionFee = await PlatformSettingsService.resolveInspectionFee({
+            propertyMeta: inspectionProperty.meta,
+            categoryMeta: inspectionProperty.category?.meta,
+            categoryId: inspectionProperty.categoryId,
+          })
+          finalAmount = expectedInspectionFee
           transactionMetadata.propertyId = metadata.propertyId
           if (metadata.inspectionDate) {
             transactionMetadata.inspectionDate = metadata.inspectionDate
           }
           break
+        }
         case 'property_purchase': {
           if (user.role === 'buyer' && user.buyerApproved === false) {
             return response.forbidden({
@@ -182,7 +201,10 @@ export default class TransactionsController {
               message: 'Property ID and title are required for property purchase',
             })
           }
-          const targetProperty = await Property.find(metadata.propertyId)
+          const targetProperty = await Property.query()
+            .where('id', metadata.propertyId)
+            .preload('category')
+            .first()
           if (!targetProperty) {
             return response.notFound({
               success: false,
@@ -208,7 +230,13 @@ export default class TransactionsController {
               message: 'You cannot purchase your own property',
             })
           }
-          finalAmount = computeEscrowSplit(Number(targetProperty.price)).total // price + 7.5% VAT
+          finalAmount = computeEscrowSplit(Number(targetProperty.price), false, {
+            itemType: 'property',
+            categoryId: targetProperty.categoryId,
+            categoryName: targetProperty.category?.name,
+            categoryMeta: targetProperty.category?.meta,
+            propertyType: targetProperty.type,
+          }).total
           transactionMetadata.propertyId = metadata.propertyId
           transactionMetadata.propertyTitle = targetProperty.title || metadata.propertyTitle
           transactionMetadata.currency = 'NGN'
@@ -221,7 +249,10 @@ export default class TransactionsController {
               message: 'Product ID is required for product purchase',
             })
           }
-          const targetProduct = await Product.find(metadata.productId)
+          const targetProduct = await Product.query()
+            .where('id', metadata.productId)
+            .preload('category')
+            .first()
           if (!targetProduct || targetProduct.status !== 'published') {
             return response.notFound({ success: false, message: 'Product not found' })
           }
@@ -256,7 +287,11 @@ export default class TransactionsController {
             })
           }
           const totalBasePrice = Math.round(Number(targetProduct.price) * rawQty * 100) / 100
-          finalAmount = computeEscrowSplit(totalBasePrice).total
+          finalAmount = computeEscrowSplit(totalBasePrice, false, {
+            itemType: 'product',
+            categoryId: targetProduct.categoryId,
+            categoryMeta: targetProduct.category?.meta,
+          }).total
           transactionMetadata.productId = metadata.productId
           transactionMetadata.productTitle =
             rawQty > 1 ? `${targetProduct.title} (x${rawQty})` : targetProduct.title
@@ -698,6 +733,19 @@ export default class TransactionsController {
     paystackResponse: any,
     meta: PaystackMetadata
   ) {
+    const property = await Property.query()
+      .where('id', meta.propertyId!)
+      .preload('category')
+      .firstOrFail()
+    const expectedInspectionFee = await PlatformSettingsService.resolveInspectionFee({
+      propertyMeta: property.meta,
+      categoryMeta: property.category?.meta,
+      categoryId: property.categoryId,
+    })
+    if (amountInNaira + 0.01 < expectedInspectionFee) {
+      throw new Error('Paid inspection amount is less than the configured inspection fee')
+    }
+
     const transaction = await Transaction.create({
       userId: user.id,
       transactionType: 'PROPERTY_INSPECTION',
@@ -727,8 +775,6 @@ export default class TransactionsController {
       propertyId: meta.propertyId,
       inspectionDate: (meta as any).inspectionDate || DateTime.now().plus({ days: 2 }).toISODate(),
     })
-
-    const property = await Property.findOrFail(meta.propertyId)
 
     return {
       transaction,
@@ -810,7 +856,16 @@ export default class TransactionsController {
       throw new Error('This property has already been sold')
     }
 
-    if (amountInNaira + 0.01 < computeEscrowSplit(Number(property.price)).total) {
+    await PlatformSettingsService.getAll()
+    await property.load('category').catch(() => null)
+    const expectedPropertySplit = computeEscrowSplit(Number(property.price), false, {
+      itemType: 'property',
+      categoryId: property.categoryId,
+      categoryName: property.category?.name,
+      categoryMeta: property.category?.meta,
+      propertyType: property.type,
+    })
+    if (amountInNaira + 0.01 < expectedPropertySplit.total) {
       throw new Error('Paid amount is less than the property price plus VAT')
     }
 
@@ -893,7 +948,32 @@ export default class TransactionsController {
       if (aff && aff.role === 'affiliate') affiliateId = aff.id
     }
 
-    const split = computeEscrowSplit(p.price, !!affiliateId)
+    await PlatformSettingsService.getAll()
+    let categoryName: string | null = null
+    let categoryId: string | null = null
+    let categoryMeta: string | null = null
+    let propertyType: string | null = null
+
+    if (p.itemType === 'property') {
+      const prop = await Property.query().where('id', p.itemId).preload('category').first()
+      categoryName = prop?.category?.name ?? null
+      categoryId = prop?.categoryId ?? null
+      categoryMeta = prop?.category?.meta ?? null
+      propertyType = prop?.type ?? null
+    } else {
+      const prod = await Product.query().where('id', p.itemId).preload('category').first()
+      categoryName = prod?.category?.name ?? null
+      categoryId = prod?.categoryId ?? null
+      categoryMeta = prod?.category?.meta ?? null
+    }
+
+    const split = computeEscrowSplit(p.price, !!affiliateId, {
+      itemType: p.itemType,
+      categoryId,
+      categoryName,
+      categoryMeta,
+      propertyType,
+    })
     if (p.amountPaid + 0.01 < split.total) {
       throw new Error('Paid amount is less than the price plus VAT')
     }
@@ -918,7 +998,7 @@ export default class TransactionsController {
       buyerEmail: p.buyerEmail || p.buyer.email,
       buyerPhone: p.buyerPhone || p.buyer.phoneNumber,
       deliveryAddress: p.deliveryAddress ?? null,
-      deliveryDeadline: EscrowService.deadlines(),
+      deliveryDeadline: EscrowService.deadlines(split.deliveryDays),
     })
   }
 
@@ -939,8 +1019,14 @@ export default class TransactionsController {
       )
     }
 
+    await PlatformSettingsService.getAll()
+    await product.load('category').catch(() => null)
     const totalBasePrice = Math.round(Number(product.price) * purchasedQty * 100) / 100
-    const split = computeEscrowSplit(totalBasePrice)
+    const split = computeEscrowSplit(totalBasePrice, false, {
+      itemType: 'product',
+      categoryId: product.categoryId,
+      categoryMeta: product.category?.meta,
+    })
     if (amountInNaira + 0.01 < split.total) {
       throw new Error('Paid amount is less than the price plus VAT')
     }

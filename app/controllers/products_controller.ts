@@ -130,11 +130,10 @@ export default class ProductsController {
           ? await Subscription.query().where('id', targetUserSubscriptionId).preload('plan').first()
           : null
 
-      const planName = userPlan?.plan?.name || 'FREE'
       const productLimit =
         authenticatedUser.role === 'admin' && !targetUserId
           ? Infinity
-          : SubscriptionLifecycleService.getPostLimit(planName)
+          : await SubscriptionLifecycleService.resolveEffectivePostLimit(userPlan?.plan)
 
       if (Number(currentProductCount[0].$extras.total) >= productLimit) {
         return response.forbidden({
@@ -146,6 +145,9 @@ export default class ProductsController {
       const isSubscribed =
         targetUserSubscriptionStatus === 'active' ||
         (authenticatedUser.role === 'admin' && !targetUserId)
+      const canUploadVideo =
+        (authenticatedUser.role === 'admin' && !targetUserId) ||
+        SubscriptionLifecycleService.canUploadVideo(userPlan?.plan, isSubscribed)
       const { files, fileCaptions, existingFileCaptions: _, ...payload } =
         await request.validateUsing(createProductValidator)
       const fileCaptionsMap = parseJsonObject(fileCaptions)
@@ -171,10 +173,10 @@ export default class ProductsController {
       }
 
       for (const file of files) {
-        if ((file.type === 'video' || file.type?.startsWith('video/')) && !isSubscribed) {
+        if ((file.type === 'video' || file.type?.startsWith('video/')) && !canUploadVideo) {
           return response.forbidden({
             success: false,
-            message: 'Only subscribed users can upload videos.',
+            message: 'Your current subscription plan does not include video uploads.',
           })
         }
         if ((file.type === 'image' || file.type?.startsWith('image/')) && file.size > 10 * 1024 * 1024) {

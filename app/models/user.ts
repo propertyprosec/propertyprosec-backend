@@ -151,6 +151,12 @@ export default class User extends compose(BaseModel, AuthFinder) {
   @column()
   declare buyerApproved: boolean
 
+  @column({ serializeAs: 'adminRole' })
+  declare adminRole: 'super_admin' | 'finance_admin' | 'moderator' | string | null
+
+  @column({ serializeAs: 'adminPermissions' })
+  declare adminPermissions: string | null
+
   // Metadata
   @column()
   declare meta: string | null

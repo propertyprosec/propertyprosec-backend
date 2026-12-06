@@ -5,6 +5,7 @@ import type { HasMany } from '@adonisjs/lucid/types/relations'
 import string from '@adonisjs/core/helpers/string'
 import Subcategory from './subcategory.js'
 import Property from './property.js'
+import Product from './product.js'
 import type { ICategoryType, IStatus } from '#interfaces/general'
 
 export default class Category extends BaseModel {
@@ -25,6 +26,12 @@ export default class Category extends BaseModel {
 
   @column()
   declare slug: string
+
+  @column()
+  declare image?: string | null
+
+  @column({ serializeAs: 'sortOrder' })
+  declare sortOrder: number
 
   @column()
   declare meta?: string | null
@@ -79,4 +86,7 @@ export default class Category extends BaseModel {
 
   @hasMany(() => Property)
   declare properties: HasMany<typeof Property>
+
+  @hasMany(() => Product)
+  declare products: HasMany<typeof Product>
 }

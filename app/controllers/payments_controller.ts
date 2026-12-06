@@ -17,6 +17,7 @@ import { DateTime } from 'luxon'
 import { nanoid } from 'nanoid'
 import pdf from '#services/pdf'
 import { PROSEC_BANK_DETAILS } from '#constants/payment'
+import PlatformSettingsService from '#services/platform_settings'
 import PaystackService from '#services/paystack'
 import { getAuthorizationUrlValidator } from '#validators/payment'
 
@@ -95,6 +96,12 @@ export default class PaymentsController {
             ).toString('base64')}`,
           }
         } else {
+          const platformSettings = await PlatformSettingsService.getAll()
+          const bankDetails = platformSettings.bank_details || {
+            bankName: PROSEC_BANK_DETAILS.name,
+            accountNumber: PROSEC_BANK_DETAILS.accountNumber,
+            accountName: PROSEC_BANK_DETAILS.accountName,
+          }
           const totalAmountToPay = Math.floor(
             responseObj.amountToPay + calculateVat(responseObj.amountToPay)
           )
@@ -106,9 +113,9 @@ export default class PaymentsController {
             vat: Math.floor(calculateVat(responseObj.amountToPay)),
             paymentId: randomNumericString(11),
             dueDate: DateTime.now().plus({ days: 10 }).toISO() as string,
-            bankName: PROSEC_BANK_DETAILS.name,
-            accountNumber: PROSEC_BANK_DETAILS.accountNumber,
-            accountName: PROSEC_BANK_DETAILS.accountName,
+            bankName: bankDetails.bankName,
+            accountNumber: bankDetails.accountNumber,
+            accountName: bankDetails.accountName,
             discount: plan.discountPercentage,
             invoiceData: {
               tableData: [
