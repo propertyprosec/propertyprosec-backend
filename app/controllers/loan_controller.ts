@@ -1,3 +1,5 @@
+import { NIGERIA_COUNTRY_ID } from '#constants/general'
+import { LOAN_FLOW_CONFIG } from '#constants/loan_config'
 import { errorResponse, getErrorObject } from '#helpers/error'
 import { calculateLoanDetails, calculateOutstandingBalance, parseLoanDuration } from '#helpers/loan'
 import { ILoanAmount, ILoanDuration, ILoanFileType } from '#interfaces/loan'
@@ -68,6 +70,107 @@ export default class LoansController {
       .first()
   }
 
+  async getOngoingLoanRequest({ auth, response, logger }: HttpContext) {
+    try {
+      await auth.authenticate()
+      const user = auth.user!
+
+      const [existingActiveLoan, loanRequest] = await Promise.all([
+        Loan.query()
+          .where('userId', user.id)
+          .whereIn('loanStatus', ['pending', 'approved', 'disbursed', 'overdue'])
+          .orderBy('createdAt', 'desc')
+          .first(),
+        this.getActiveLoanRequest(user.id),
+      ])
+
+      let draft: Record<string, any> | null = null
+      let previousData: Record<string, any> | null = null
+
+      if (loanRequest) {
+        const [bank, employment, landlord, guarantor, files] = await Promise.all([
+          Bank.query().where('contextId', loanRequest.id).where('contextType', 'loan').first(),
+          Employment.query()
+            .where('contextId', loanRequest.id)
+            .where('contextType', 'loan')
+            .first(),
+          Landlord.query().where('contextId', loanRequest.id).where('contextType', 'loan').first(),
+          Guarantor.query()
+            .where('contextId', loanRequest.id)
+            .where('contextType', 'loan')
+            .first(),
+          LoanFile.query().where('loanId', loanRequest.id),
+        ])
+
+        const completedSteps: number[] = []
+        if (
+          loanRequest.amount &&
+          loanRequest.duration &&
+          (!LOAN_FLOW_CONFIG.simplifiedMode || Boolean(loanRequest.reasonForLoanRequest))
+        ) {
+          completedSteps.push(1)
+        }
+        if (bank && files.some((file) => file.fileType === 'bank_statement')) {
+          completedSteps.push(2)
+        }
+        if (employment) {
+          completedSteps.push(3)
+        }
+        if (loanRequest.reasonForLoanRequest) {
+          completedSteps.push(4)
+        }
+        if (landlord) {
+          completedSteps.push(5)
+        }
+        if (guarantor) {
+          completedSteps.push(6)
+        }
+
+        draft = {
+          loanRequest: loanRequest.serialize(),
+          bank: bank ? bank.serialize() : null,
+          employment: employment ? employment.serialize() : null,
+          landlord: landlord ? landlord.serialize() : null,
+          guarantor: guarantor ? guarantor.serialize() : null,
+          files: files.map((file) => file.serialize()),
+          completedSteps,
+        }
+      } else {
+        const [prevBank, prevEmployment, prevLandlord, prevGuarantor] = await Promise.all([
+          Bank.query().where('userId', user.id).orderBy('createdAt', 'desc').first(),
+          Employment.query().where('userId', user.id).orderBy('createdAt', 'desc').first(),
+          Landlord.query().where('userId', user.id).orderBy('createdAt', 'desc').first(),
+          Guarantor.query().where('userId', user.id).orderBy('createdAt', 'desc').first(),
+        ])
+
+        previousData = {
+          bank: prevBank ? prevBank.serialize() : null,
+          employment: prevEmployment ? prevEmployment.serialize() : null,
+          landlord: prevLandlord ? prevLandlord.serialize() : null,
+          guarantor: prevGuarantor ? prevGuarantor.serialize() : null,
+        }
+      }
+
+      return response.ok({
+        success: true,
+        message: 'Ongoing loan draft fetched successfully',
+        data: {
+          hasActiveLoan: Boolean(existingActiveLoan),
+          activeLoan: existingActiveLoan ? existingActiveLoan.serialize() : null,
+          draft,
+          previousData,
+          config: {
+            simplifiedMode: LOAN_FLOW_CONFIG.simplifiedMode,
+            disbursementTarget: LOAN_FLOW_CONFIG.disbursementTarget,
+          },
+        },
+      })
+    } catch (error) {
+      logger.error(getErrorObject(error))
+      return response.badRequest(errorResponse('Failed to fetch ongoing loan draft'))
+    }
+  }
+
   private async handlePersonalInfo({ request, response, user }: HandleStepParams) {
     const existingActiveLoan = await Loan.query()
       .where('userId', user.id)
@@ -87,18 +190,22 @@ export default class LoansController {
       allFiles.personalImages = [allFiles.personalImages]
     }
     const payload = await request.validateUsing(personalInfoValidator)
+    const normalizedNationality =
+      payload.nationality === NIGERIA_COUNTRY_ID ? 'Nigeria' : payload.nationality
 
-    // Update user with personal information
+    // Update user only with provided personal fields
     await user
       .merge({
-        fullName: payload.fullName,
+        ...(payload.fullName ? { fullName: payload.fullName } : {}),
         // email can never be changed; phone only set when not yet set
-        ...(user.phoneNumber ? {} : { phoneNumber: payload.phoneNumber, phoneUpdatedAt: DateTime.now() }),
-        stateOfOrigin: payload.stateOfOrigin,
-        nationality: payload.nationality,
-        homeAddress: payload.homeAddress,
-        religion: payload.religion,
-        nextOfKinName: payload.nextOfKinName,
+        ...(user.phoneNumber || !payload.phoneNumber
+          ? {}
+          : { phoneNumber: payload.phoneNumber, phoneUpdatedAt: DateTime.now() }),
+        ...(payload.stateOfOrigin ? { stateOfOrigin: payload.stateOfOrigin } : {}),
+        ...(normalizedNationality ? { nationality: normalizedNationality } : {}),
+        ...(payload.homeAddress ? { homeAddress: payload.homeAddress } : {}),
+        ...(payload.religion ? { religion: payload.religion } : {}),
+        ...(payload.nextOfKinName ? { nextOfKinName: payload.nextOfKinName } : {}),
       })
       .save()
 
@@ -110,20 +217,28 @@ export default class LoansController {
     let loanRequest
 
     if (!ongoingLoanRequest || ongoingLoanRequest.status === 'completed') {
-      const uploadFiles = await FilesService.uploadFiles(payload.personalImages)
       loanRequest = await LoanRequest.create({
         userId: user.id,
         amount: payload.amount,
         duration: payload.duration,
         status: 'ongoing',
+        ...(payload.reasonForLoanRequest
+          ? { reasonForLoanRequest: payload.reasonForLoanRequest }
+          : {}),
       })
 
-      await this.saveLoanFiles(loanRequest.id, uploadFiles, 'personal_photo', user.id)
+      if (payload.personalImages && payload.personalImages.length > 0) {
+        const uploadFiles = await FilesService.uploadFiles(payload.personalImages)
+        await this.saveLoanFiles(loanRequest.id, uploadFiles, 'personal_photo', user.id)
+      }
     } else {
       loanRequest = await ongoingLoanRequest
         .merge({
           amount: payload.amount,
           duration: payload.duration,
+          ...(payload.reasonForLoanRequest
+            ? { reasonForLoanRequest: payload.reasonForLoanRequest }
+            : {}),
         })
         .save()
 
@@ -150,11 +265,30 @@ export default class LoansController {
       allFiles.bankStatement = [allFiles.bankStatement]
     }
     const payload = await request.validateUsing(bankInfoValidator)
-    const bankStatement = await FilesService.uploadFiles(payload.bankStatement)
 
     const loanRequest = await this.getActiveLoanRequest(user.id)
     if (!loanRequest) {
       return response.notFound(errorResponse('Loan request not found'))
+    }
+
+    const hasNewStatement = Boolean(payload.bankStatement && payload.bankStatement.length > 0)
+    if (!hasNewStatement) {
+      const existingBankStatement = await LoanFile.query()
+        .where('loanId', loanRequest.id)
+        .where('fileType', 'bank_statement')
+        .first()
+      if (!existingBankStatement) {
+        return response.badRequest(errorResponse('Please upload your bank statement (PDF or image)'))
+      }
+    }
+
+    if (hasNewStatement && payload.bankStatement) {
+      const bankStatement = await FilesService.uploadFiles(payload.bankStatement)
+      await LoanFile.query()
+        .where('loanId', loanRequest.id)
+        .where('fileType', 'bank_statement')
+        .delete()
+      await this.saveLoanFiles(loanRequest.id, bankStatement, 'bank_statement', user.id)
     }
 
     const parsedSalary =
@@ -164,7 +298,7 @@ export default class LoansController {
     // Update user with relevant bank information without bypassing vendor bank lock
     await user
       .merge({
-        nin: payload.nin,
+        ...(payload.nin ? { nin: payload.nin } : {}),
         bvn: payload.bvn,
         ...(hasLockedBank
           ? {}
@@ -184,14 +318,33 @@ export default class LoansController {
         averageSalary: parsedSalary,
         bankName: payload.bankName,
         salaryAccountNumber: String(payload.salaryAccountNumber),
-        nin: payload.nin,
+        nin: payload.nin ?? user.nin ?? '',
         bvn: payload.bvn,
         contextId: loanRequest.id,
         contextType: 'loan',
       }
     )
 
-    await this.saveLoanFiles(loanRequest.id, bankStatement, 'bank_statement', user.id)
+    let employment: Employment | null = null
+    if (payload.employerName || payload.positionInOffice || payload.officeName) {
+      employment = await Employment.updateOrCreate(
+        { userId: user.id, contextId: loanRequest.id },
+        {
+          userId: user.id,
+          officeName: payload.officeName || payload.employerName || '',
+          employerName: payload.employerName || payload.officeName || '',
+          positionInOffice: payload.positionInOffice || '',
+          officeContact: payload.officeContact || '',
+          officeAddress: payload.officeAddress || '',
+          contextId: loanRequest.id,
+          contextType: 'loan',
+        }
+      )
+    }
+
+    const bankStatementFiles = await LoanFile.query()
+      .where('loanId', loanRequest.id)
+      .where('fileType', 'bank_statement')
 
     return response.ok({
       status: 'success',
@@ -199,6 +352,8 @@ export default class LoansController {
       data: {
         ...bank.toJSON(),
         salaryAccountNumber: String(payload.salaryAccountNumber),
+        employment: employment ? employment.toJSON() : null,
+        bankStatementFiles: bankStatementFiles.map((file) => file.toJSON()),
       },
     })
   }
@@ -232,13 +387,18 @@ export default class LoansController {
   }
 
   private async handleLoanDetails({ request, response, user }: HandleStepParams) {
+    const allFiles = request.allFiles() as Record<string, any>
+    if (allFiles.files && !Array.isArray(allFiles.files)) {
+      allFiles.files = [allFiles.files]
+    }
     const payload = await request.validateUsing(loanDetailsValidator)
-    const uploadFiles = await FilesService.uploadFiles(payload.files)
 
     const loanRequest = await this.getActiveLoanRequest(user.id)
     if (!loanRequest) {
       return response.notFound(errorResponse('Loan request not found'))
     }
+
+    const uploadFiles = await FilesService.uploadFiles(payload.files)
 
     await loanRequest
       .merge({
@@ -248,6 +408,7 @@ export default class LoansController {
       })
       .save()
 
+    await LoanFile.query().where('loanId', loanRequest.id).where('fileType', 'other').delete()
     await this.saveLoanFiles(loanRequest.id, uploadFiles, 'other', user.id)
 
     return response.ok({
@@ -298,7 +459,15 @@ export default class LoansController {
       Landlord.query().where('contextId', loanRequest.id).where('contextType', 'loan').first(),
     ])
 
-    if (!bankStep || !employmentStep || !landlordStep || !loanRequest.reasonForLoanRequest) {
+    const requiresLandlord =
+      !LOAN_FLOW_CONFIG.simplifiedMode || LOAN_FLOW_CONFIG.disbursementTarget === 'landlord'
+
+    if (
+      !bankStep ||
+      !employmentStep ||
+      (requiresLandlord && !landlordStep) ||
+      !loanRequest.reasonForLoanRequest
+    ) {
       return response.badRequest(
         errorResponse(
           'Please complete all previous loan application steps before submitting guarantor information'
@@ -311,9 +480,9 @@ export default class LoansController {
       {
         userId: user.id,
         name: payload.guarantorName,
-        email: payload.guarantorEmail,
-        homeAddress: payload.guarantorHomeAddress,
-        officeAddress: payload.guarantorOfficeAddress,
+        email: payload.guarantorEmail || '',
+        homeAddress: payload.guarantorHomeAddress || '',
+        officeAddress: payload.guarantorOfficeAddress || '',
         phoneNumber: payload.guarantorPhoneNumber,
         contextId: loanRequest.id,
         contextType: 'loan',
@@ -324,18 +493,22 @@ export default class LoansController {
       userId: user.id,
       loanAmount: loanRequest.amount as ILoanAmount,
       loanDuration: loanRequest.duration as ILoanDuration,
-      interestRate: 10,
+      interestRate: LOAN_FLOW_CONFIG.interestRatePercent,
       loanStatus: 'pending',
       reasonForFunds: loanRequest.reasonForLoanRequest || '',
       hasCompletedForm: true,
-      meta: JSON.stringify({ loanRequestId: loanRequest.id }),
+      meta: JSON.stringify({
+        loanRequestId: loanRequest.id,
+        disbursementTarget: LOAN_FLOW_CONFIG.disbursementTarget,
+        applicationMode: LOAN_FLOW_CONFIG.simplifiedMode ? 'simplified' : 'full',
+      }),
     })
 
     await loanRequest.merge({ status: 'completed' }).save()
 
     return response.ok({
       status: 'success',
-      message: 'Guarantor information saved successfully',
+      message: 'Loan application submitted successfully',
       data: guarantor,
       loan,
     })

@@ -5,6 +5,7 @@ import Loan from '#models/loan'
 import Employment from '#models/employment'
 import Landlord from '#models/landlord'
 import LoanRepayment from '#models/loan_repayment'
+import LoanFile from '#models/loan_file'
 import {
   SAMPLE_JPEG_BUFFER,
   SAMPLE_PDF_BUFFER,
@@ -546,5 +547,209 @@ test.group('Module K - Loans and Repayments', (group) => {
     detailsRes.assertStatus(200)
     assert.equal(detailsRes.body().data.repaymentDetails.penaltyAmount, 1000)
     assert.equal(detailsRes.body().data.repaymentDetails.totalOutstanding, 1000)
+  })
+
+  test('K29 Amount bounds enforce 10k to 200k tiers', async ({ client, assert }) => {
+    const buyer1 = await createUser('buyer')
+    const tooSmall1 = await submitStep1(client, buyer1, { amount: '1000' })
+    assert.oneOf(tooSmall1.status(), [400, 422])
+
+    const tooSmall2 = await submitStep1(client, buyer1, { amount: '5000' })
+    assert.oneOf(tooSmall2.status(), [400, 422])
+
+    const minRes = await submitStep1(client, buyer1, { amount: '10000' })
+    minRes.assertStatus(201)
+    assert.equal(minRes.body().data.amount, '10000')
+
+    const buyer2 = await createUser('buyer')
+    const maxRes = await submitStep1(client, buyer2, { amount: '200000' })
+    maxRes.assertStatus(201)
+    assert.equal(maxRes.body().data.amount, '200000')
+  })
+
+  test('K30 Simplified 3-step loan application (200k, applicant disbursement)', async ({
+    client,
+    assert,
+  }) => {
+    const buyer = await createUser('buyer', { phoneNumber: '08055556666' })
+
+    const step1Res = await client
+      .post('/api/v1/loans/request')
+      .qs({ step: '1' })
+      .loginAs(buyer)
+      .json({
+        fullName: buyer.fullName,
+        email: buyer.email,
+        phoneNumber: buyer.phoneNumber,
+        homeAddress: '15 Admiralty Way, Lekki Phase 1',
+        amount: '200000',
+        duration: '6 months',
+        reasonForLoanRequest: 'Rent renewal assistance for current apartment',
+      })
+    step1Res.assertStatus(201)
+    assert.equal(step1Res.body().data.amount, '200000')
+
+    const step2Res = await client
+      .post('/api/v1/loans/request')
+      .qs({ step: '2' })
+      .loginAs(buyer)
+      .field('averageSalary', '350,000')
+      .field('bankName', 'GTBank')
+      .field('salaryAccountNumber', '0123456789')
+      .field('bvn', '10987654321')
+      .field('employerName', 'Acme Technologies')
+      .field('positionInOffice', 'Product Designer')
+      .file('bankStatement[]', SAMPLE_PDF_BUFFER, {
+        filename: 'statement.pdf',
+        contentType: 'application/pdf',
+      })
+    step2Res.assertStatus(200)
+    assert.equal(step2Res.body().data.salaryAccountNumber, '0123456789')
+    assert.equal(step2Res.body().data.employment.employerName, 'Acme Technologies')
+
+    const step6Res = await client
+      .post('/api/v1/loans/request')
+      .qs({ step: '6' })
+      .loginAs(buyer)
+      .json({
+        guarantorName: 'Grace Okonkwo',
+        guarantorPhoneNumber: '08077778888',
+      })
+    step6Res.assertStatus(200)
+
+    const loan = await Loan.findOrFail(step6Res.body().loan.id)
+    assert.equal(loan.loanAmount, '200000')
+    assert.equal(loan.loanStatus, 'pending')
+    const meta = JSON.parse(loan.meta || '{}')
+    assert.equal(meta.disbursementTarget, 'applicant')
+    assert.equal(meta.applicationMode, 'simplified')
+  })
+
+  test('K31 Server-saved draft hydration and re-submit without re-uploading bank statement', async ({
+    client,
+    assert,
+  }) => {
+    const buyer = await createUser('buyer')
+
+    await client
+      .post('/api/v1/loans/request')
+      .qs({ step: '1' })
+      .loginAs(buyer)
+      .json({
+        homeAddress: '22 Bourdillon Road, Ikoyi',
+        amount: '150000',
+        duration: '3 months',
+        reasonForLoanRequest: 'Annual rent payment support for my apartment',
+      })
+
+    const step2Initial = await client
+      .post('/api/v1/loans/request')
+      .qs({ step: '2' })
+      .loginAs(buyer)
+      .field('averageSalary', '300000')
+      .field('bankName', 'Access Bank')
+      .field('salaryAccountNumber', '0011223344')
+      .field('bvn', '22334455667')
+      .field('employerName', 'Beta Systems')
+      .field('positionInOffice', 'Engineer')
+      .file('bankStatement[]', SAMPLE_PDF_BUFFER, {
+        filename: 'stmt.pdf',
+        contentType: 'application/pdf',
+      })
+    step2Initial.assertStatus(200)
+
+    const ongoingRes = await client.get('/api/v1/loans/request/ongoing').loginAs(buyer)
+    ongoingRes.assertStatus(200)
+    const ongoingData = ongoingRes.body().data
+    assert.isFalse(ongoingData.hasActiveLoan)
+    assert.isNotNull(ongoingData.draft)
+    assert.equal(ongoingData.draft.loanRequest.amount, '150000')
+    assert.equal(ongoingData.draft.bank.salaryAccountNumber, '0011223344')
+    assert.equal(ongoingData.draft.employment.employerName, 'Beta Systems')
+    assert.includeMembers(ongoingData.draft.completedSteps, [1, 2, 3])
+    assert.equal(ongoingData.draft.files.length, 1)
+
+    // Re-submit Step 2 without uploading a new bank statement file
+    const step2Resubmit = await client
+      .post('/api/v1/loans/request')
+      .qs({ step: '2' })
+      .loginAs(buyer)
+      .json({
+        averageSalary: '320000',
+        bankName: 'Access Bank',
+        salaryAccountNumber: '0011223344',
+        bvn: '22334455667',
+        employerName: 'Beta Systems Ltd',
+        positionInOffice: 'Senior Engineer',
+      })
+    step2Resubmit.assertStatus(200)
+    assert.equal(step2Resubmit.body().data.bankStatementFiles.length, 1)
+
+    const loanFiles = await LoanFile.query()
+      .where('loanId', ongoingData.draft.loanRequest.id)
+      .where('fileType', 'bank_statement')
+    assert.equal(loanFiles.length, 1)
+  })
+
+  test('K32 Returning user previousData prefill and active loan gate', async ({
+    client,
+    assert,
+  }) => {
+    const buyer = await createUser('buyer')
+
+    await client
+      .post('/api/v1/loans/request')
+      .qs({ step: '1' })
+      .loginAs(buyer)
+      .json({
+        homeAddress: '10 Ozumba Mbadiwe, Victoria Island',
+        amount: '75000',
+        duration: '3 months',
+        reasonForLoanRequest: 'Rent renewal assistance for current residence',
+      })
+
+    await client
+      .post('/api/v1/loans/request')
+      .qs({ step: '2' })
+      .loginAs(buyer)
+      .field('averageSalary', '400000')
+      .field('bankName', 'Zenith Bank')
+      .field('salaryAccountNumber', '0192837465')
+      .field('bvn', '11223344556')
+      .field('employerName', 'Delta Corp')
+      .field('positionInOffice', 'Manager')
+      .file('bankStatement[]', SAMPLE_PDF_BUFFER, {
+        filename: 'zenith.pdf',
+        contentType: 'application/pdf',
+      })
+
+    const finalizeRes = await client
+      .post('/api/v1/loans/request')
+      .qs({ step: '6' })
+      .loginAs(buyer)
+      .json({
+        guarantorName: 'Samuel Ade',
+        guarantorPhoneNumber: '08099990000',
+      })
+    finalizeRes.assertStatus(200)
+    const loan = await Loan.findOrFail(finalizeRes.body().loan.id)
+
+    const activeOngoingRes = await client.get('/api/v1/loans/request/ongoing').loginAs(buyer)
+    activeOngoingRes.assertStatus(200)
+    assert.isTrue(activeOngoingRes.body().data.hasActiveLoan)
+    assert.equal(activeOngoingRes.body().data.activeLoan.id, loan.id)
+
+    loan.loanStatus = 'completed'
+    await loan.save()
+
+    const returningRes = await client.get('/api/v1/loans/request/ongoing').loginAs(buyer)
+    returningRes.assertStatus(200)
+    const returningData = returningRes.body().data
+    assert.isFalse(returningData.hasActiveLoan)
+    assert.isNull(returningData.draft)
+    assert.isNotNull(returningData.previousData)
+    assert.equal(returningData.previousData.bank.bankName, 'Zenith Bank')
+    assert.equal(returningData.previousData.employment.employerName, 'Delta Corp')
+    assert.equal(returningData.previousData.guarantor.name, 'Samuel Ade')
   })
 })

@@ -221,6 +221,7 @@ router
 
     router
       .group(() => {
+        router.get('/request/ongoing', [LoansController, 'getOngoingLoanRequest'])
         router.post('/request', [LoansController, 'processLoanStep'])
         router.get('/me', [LoansController, 'getUserLoans'])
         router.get('/loan-requests', [LoansController, 'fetchedLoanRequests'])
