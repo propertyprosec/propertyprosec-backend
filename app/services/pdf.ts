@@ -91,7 +91,7 @@ class PdfService {
     const page = await this.browser?.newPage()
     try {
       const html = await this.getHtmlContent(params)
-      await page.setContent(html, { waitUntil: 'networkidle0' })
+      await page.setContent(html, { waitUntil: 'load' })
 
       const pdf = await page.pdf({
         format: 'A4',
