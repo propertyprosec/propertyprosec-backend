@@ -227,7 +227,8 @@ export default class AuthController {
 
       const searchParams = setSearchParams(params)
 
-      const resetLink = `${env.get('FRONT_END_URL')}/auth/reset-password?${searchParams}`
+      const frontendBaseUrl = env.get('FRONT_END_URL').replace(/\/+$/, '')
+      const resetLink = `${frontendBaseUrl}/auth/reset-password?${searchParams}`
 
       await emailService.sendResetPasswordMail(normalizedEmail, resetLink)
 

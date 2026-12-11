@@ -13,8 +13,8 @@ export const generateAuthUrl = (payload: any, key: string, url?: string) => {
     email: payload.email,
   }
   const params = stringify(urlPayload)
-  url = url || env.get('FRONTEND_AUTH_URL')
-  return `${url}?${params}`
+  url = url || (env.get('FRONTEND_AUTH_URL') as string | undefined) || env.get('FRONT_END_URL')
+  return `${String(url).replace(/\/+$/, '')}?${params}`
 }
 
 export const getAffiliateCommissionRate = (

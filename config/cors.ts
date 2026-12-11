@@ -6,15 +6,25 @@ import { defineConfig } from '@adonisjs/cors'
  *
  * https://docs.adonisjs.com/guides/security/cors
  */
+const normalizeOrigin = (url?: string) => url?.trim().replace(/\/+$/, '')
+
 const corsConfig = defineConfig({
   enabled: true,
   origin: (requestOrigin) => {
-    const allowedOrigins = [
-      process.env.FRONT_END_URL,
+    const envOrigins = (process.env.FRONT_END_URL || '')
+      .split(',')
+      .map((item) => normalizeOrigin(item))
+      .filter(Boolean) as string[]
+
+    const allowedOrigins = new Set([
+      ...envOrigins,
+      'https://propertyprosec.com',
+      'https://www.propertyprosec.com',
       'http://localhost:3000',
       'http://127.0.0.1:3000',
-    ].filter(Boolean)
-    return allowedOrigins.includes(requestOrigin)
+    ])
+
+    return Boolean(requestOrigin && allowedOrigins.has(normalizeOrigin(requestOrigin)!))
   },
   methods: ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'PATCH'],
   headers: true,
