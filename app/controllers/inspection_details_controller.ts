@@ -129,7 +129,12 @@ export default class InspectionDetailsController {
         query.paginate(page, limit),
         baseStatsQuery.clone().count('*').first(),
         baseStatsQuery.clone().where('inspectionStatus', 'COMPLETED').count('*').first(),
-        baseStatsQuery.clone().where('approval_status', 'approved').count('*').first(),
+        baseStatsQuery
+          .clone()
+          .where('approval_status', 'approved')
+          .count('*')
+          .first()
+          .catch(() => null),
       ])
 
       const formattedInspections = inspections.toJSON()

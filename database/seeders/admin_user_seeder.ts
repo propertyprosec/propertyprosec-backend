@@ -3,7 +3,7 @@ import User from '#models/user'
 
 export default class AdminUserSeeder extends BaseSeeder {
   public async run() {
-    const email = 'propertysec@gmail.com'
+    const email = 'propertyprosec@gmail.com'
     const password = 'Prosec12345$'
 
   console.log('Checking for existing admin user with email:', email)

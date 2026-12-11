@@ -71,7 +71,18 @@ export default class AdminOverviewService {
             db.raw("COUNT(*) FILTER (WHERE approval_status = 'pending' OR approval_status IS NULL) as pending_approval"),
             db.raw("COUNT(*) FILTER (WHERE inspection_status = 'PENDING') as pending_completion")
           )
-          .first(),
+          .first()
+          .catch(() =>
+            db
+              .from('inspection_details')
+              .select(
+                db.raw('COUNT(*) as total'),
+                db.raw("COUNT(*) FILTER (WHERE inspection_status = 'PENDING') as pending_approval"),
+                db.raw("COUNT(*) FILTER (WHERE inspection_status = 'PENDING') as pending_completion")
+              )
+              .first()
+              .catch(() => null)
+          ),
         db
           .from('transactions')
           .where('status', 'SUCCESS')
