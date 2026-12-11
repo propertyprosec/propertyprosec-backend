@@ -14,8 +14,10 @@ import ProductFile from '#models/product_file'
 import Subcategory from '#models/subcategory'
 import Order from '#models/order'
 import AuthTokenService from '#services/token'
+import { BrevoTransport } from '#services/brevo_transport'
 import PaystackService from '#services/paystack'
 import aws from '#services/aws'
+import { MailResponse } from '@adonisjs/mail'
 import { computeEscrowSplit } from '#helpers/escrow'
 import { fileNameHash } from '#helpers/file'
 import type { IUserRole } from '#interfaces/user'
@@ -203,6 +205,20 @@ export function installServiceMocks() {
         lastModified: '',
       },
     }
+  }
+
+  BrevoTransport.prototype.send = async (message: any) => {
+    const envelope = {
+      from:
+        typeof message?.from === 'string'
+          ? message.from
+          : message?.from?.address || 'test@prosec.local',
+      to: Array.isArray(message?.to)
+        ? message.to.map((entry: any) => (typeof entry === 'string' ? entry : entry?.address || ''))
+        : [],
+    }
+    const messageId = `mock-brevo-${Date.now()}-${nextSeq()}`
+    return new MailResponse(messageId, envelope as any, { envelope, messageId } as any)
   }
 }
 

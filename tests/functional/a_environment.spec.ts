@@ -86,7 +86,7 @@ test.group('Module A - Environment, DB, Migrations, Seeders', (group) => {
   })
 
   test('A4 Clean seeding', async ({ assert }) => {
-    const admin = await User.findBy('email', 'propertyseconline@gmail.com')
+    const admin = await User.findBy('email', 'propertysec@gmail.com')
     assert.isNotNull(admin)
     assert.equal(admin!.role, 'admin')
     assert.isTrue(admin!.emailVerified)

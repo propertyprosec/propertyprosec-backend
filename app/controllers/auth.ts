@@ -77,17 +77,14 @@ export default class AuthController {
       createdUser = await User.create({
         ...payload,
         email: normalizedEmail,
-        // Temporarily disabled email verification until email is set up
-        // emailVerified: false,
-        emailVerified: true,
+        emailVerified: false,
         hasCompletedProfile: false,
         hasCompletedRegistration: true,
         phoneUpdatedAt: payload.phoneNumber ? DateTime.now() : null,
         meta: JSON.stringify(meta),
       })
 
-      // Temporarily disabled email verification until email is set up
-      // await UserService.verifyEmail(createdUser, 'verify_email')
+      await UserService.verifyEmail(createdUser, 'verify_email')
 
       try {
         await emitter.emit('user:registered', {
@@ -106,9 +103,7 @@ export default class AuthController {
 
       return response.ok({
         success: true,
-        // Temporarily disabled email verification until email is set up
-        // message: 'Please verify your email',
-        message: 'Account created successfully! Please sign in.',
+        message: 'Please verify your email',
         data: createdUser,
       })
     } catch (error) {
@@ -137,11 +132,10 @@ export default class AuthController {
     const user = await User.verifyCredentials(normalizedEmail, payload.password)
 
     try {
-      // Temporarily disabled email verification check until email is set up
-      // const isEmailVerified = user.emailVerified
-      // if (!isEmailVerified) {
-      //   return response.badRequest(errorResponse('Please verify your email'))
-      // }
+      const isEmailVerified = user.emailVerified
+      if (!isEmailVerified) {
+        return response.badRequest(errorResponse('Please verify your email'))
+      }
 
       const token = await AuthToken.generateAuthToken(user)
 
