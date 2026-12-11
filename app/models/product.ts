@@ -9,6 +9,7 @@ import City from './city.js'
 import Country from './country.js'
 import type { IProductAvailability, IProductCondition, IProductStatus } from '#interfaces/product'
 import ProductFile from './product_file.js'
+import { normalizeFileUrl } from '#helpers/file'
 import { v4 as uuidv4 } from 'uuid'
 
 export default class Product extends BaseModel {
@@ -78,7 +79,10 @@ export default class Product extends BaseModel {
   @column()
   declare affiliateId?: string | null
 
-  @column()
+  @column({
+    consume: (value) => normalizeFileUrl(value),
+    prepare: (value) => normalizeFileUrl(value),
+  })
   declare defaultImageUrl?: string | null
 
   @column()

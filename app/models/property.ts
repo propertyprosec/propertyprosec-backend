@@ -6,6 +6,7 @@ import Category from './category.js'
 import { v4 as uuidv4 } from 'uuid'
 import type { IPropertyType } from '../interfaces/property.js'
 import PropertyFile from './property_file.js'
+import { normalizeFileUrl } from '#helpers/file'
 import type { IProductAvailability, IProductStatus } from '#interfaces/product'
 import InspectionDetail from './inspection_detail.js'
 import State from './state.js'
@@ -75,7 +76,10 @@ export default class Property extends BaseModel {
   @column()
   declare availability: IProductAvailability
 
-  @column()
+  @column({
+    consume: (value) => normalizeFileUrl(value),
+    prepare: (value) => normalizeFileUrl(value),
+  })
   declare defaultImageUrl?: string
 
   @column()

@@ -30,6 +30,7 @@ import LoanRequest from './loan_request.js'
 import Bank from './bank.js'
 
 import { IStatus } from '#interfaces/general'
+import { normalizeFileUrl } from '#helpers/file'
 import Subscription from './subscription.js'
 
 const AuthFinder = withAuthFinder(() => hash.use('scrypt'), {
@@ -65,7 +66,10 @@ export default class User extends compose(BaseModel, AuthFinder) {
   @column()
   declare phoneNumber: string
 
-  @column()
+  @column({
+    consume: (value) => normalizeFileUrl(value),
+    prepare: (value) => normalizeFileUrl(value),
+  })
   declare avatarUrl: string
 
   @column()

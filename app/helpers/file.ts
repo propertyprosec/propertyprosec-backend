@@ -12,6 +12,26 @@ export function fileNameHash(filename: string, random = true) {
   return 'pro_sec_' + sha256(name) + path.extname(filename)
 }
 
+export function normalizeFileUrl<T extends string | null | undefined>(url: T): T {
+  if (!url || typeof url !== 'string') return url
+  const trimmed = url.trim()
+  if (!trimmed) return trimmed as T
+
+  if (
+    /^https?:\/\//i.test(trimmed) ||
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('data:') ||
+    trimmed.startsWith('blob:')
+  ) {
+    if (trimmed.startsWith('//')) {
+      return `https:${trimmed}` as T
+    }
+    return trimmed as T
+  }
+
+  return `https://${trimmed.replace(/^\/+/, '')}` as T
+}
+
 export function buildFileMetaWithCaption(
   metaData: Record<string, any>,
   captionsMap: Record<string, any>,

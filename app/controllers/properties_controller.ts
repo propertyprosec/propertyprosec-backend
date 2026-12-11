@@ -180,7 +180,10 @@ export default class PropertiesController {
             availability: 'available',
             views: 0,
             countryId: NIGERIA_COUNTRY_ID,
-            defaultImageUrl: validResults[0].url,
+            defaultImageUrl:
+              validResults.find(
+                (r) => r.metaData.type === 'image' || r.metaData.type?.startsWith('image/')
+              )?.url || validResults[0].url,
           })
 
           const uploadedFiles = validResults.map(({ filename, url, metaData }) => {

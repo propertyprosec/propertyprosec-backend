@@ -4,6 +4,7 @@ import { v4 as uuidv4 } from 'uuid'
 import Loan from './loan.js'
 import type { HasOne } from '@adonisjs/lucid/types/relations'
 import type { ILoanFileType } from '#interfaces/loan'
+import { normalizeFileUrl } from '#helpers/file'
 
 export default class LoanFile extends BaseModel {
   @column({ isPrimary: true })
@@ -21,7 +22,10 @@ export default class LoanFile extends BaseModel {
   @column()
   declare mediaType: 'image' | 'other'
 
-  @column()
+  @column({
+    consume: (value) => normalizeFileUrl(value),
+    prepare: (value) => normalizeFileUrl(value),
+  })
   declare fileUrl: string
 
   @column()

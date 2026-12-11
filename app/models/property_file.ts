@@ -4,6 +4,7 @@ import { v4 as uuidv4 } from 'uuid'
 import Property from './property.js'
 import type { HasOne } from '@adonisjs/lucid/types/relations'
 import type { IFileType } from '#interfaces/file'
+import { normalizeFileUrl } from '#helpers/file'
 
 export default class PropertyFile extends BaseModel {
   @column({ isPrimary: true })
@@ -15,7 +16,10 @@ export default class PropertyFile extends BaseModel {
   @column()
   declare fileName: string
 
-  @column()
+  @column({
+    consume: (value) => normalizeFileUrl(value),
+    prepare: (value) => normalizeFileUrl(value),
+  })
   declare fileUrl: string
 
   @column()

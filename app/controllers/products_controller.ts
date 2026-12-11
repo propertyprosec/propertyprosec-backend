@@ -212,7 +212,9 @@ export default class ProductsController {
           negotiable: payload.negotiable ?? false,
           quantity: payload.quantity ?? 1,
           status: authenticatedUser.role === 'admin' ? 'published' : 'pending',
-          defaultImageUrl: validResults[0].url,
+          defaultImageUrl:
+            validResults.find((r) => this.resolveFileType(r.metaData.type) === 'image')?.url ||
+            validResults[0].url,
         })
 
         const uploadedFiles = validResults.map(({ filename, url, metaData }, index) => ({
@@ -430,7 +432,9 @@ export default class ProductsController {
         }
 
         if (validResults.length > 0 && !product.defaultImageUrl) {
-          product.defaultImageUrl = validResults[0].url
+          product.defaultImageUrl =
+            validResults.find((r) => this.resolveFileType(r.metaData.type) === 'image')?.url ||
+            validResults[0].url
         }
       }
 

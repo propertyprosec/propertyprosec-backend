@@ -2,6 +2,7 @@ import { DateTime } from 'luxon'
 import { BaseModel, beforeCreate, column } from '@adonisjs/lucid/orm'
 import { v4 as uuidv4 } from 'uuid'
 import type { IFileCategory, IFileType } from '#interfaces/file'
+import { normalizeFileUrl } from '#helpers/file'
 
 export default class ProfileFile extends BaseModel {
   @column({ isPrimary: true })
@@ -10,7 +11,10 @@ export default class ProfileFile extends BaseModel {
   @column()
   declare userId: string
 
-  @column()
+  @column({
+    consume: (value) => normalizeFileUrl(value),
+    prepare: (value) => normalizeFileUrl(value),
+  })
   declare fileUrl: string
 
   @column()

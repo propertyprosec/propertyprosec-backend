@@ -11,7 +11,7 @@ import axios from 'axios'
 import { Readable } from 'stream'
 import fs from 'fs'
 import { FileMetaData } from '../interfaces/file.js'
-import { fileNameHash } from '#helpers/file'
+import { fileNameHash, normalizeFileUrl } from '#helpers/file'
 
 const BUCKET_NAME = env.get('R2_BUCKET_NAME')
 
@@ -35,7 +35,7 @@ class AWS {
     })
   }
 
-  private getContentType(filename: string): string {
+  private getContentType(filename: string, fallbackMime?: string): string {
     const extension = filename.split('.').pop()?.toLowerCase() || ''
 
     switch (extension) {
@@ -46,20 +46,43 @@ class AWS {
       case 'jpeg':
       case 'jpg':
         return 'image/jpeg'
+      case 'webp':
+        return 'image/webp'
+      case 'avif':
+        return 'image/avif'
       case 'gif':
         return 'image/gif'
+      case 'bmp':
+        return 'image/bmp'
+      case 'tiff':
+      case 'tif':
+        return 'image/tiff'
+      case 'ico':
+        return 'image/x-icon'
+      case 'heic':
+        return 'image/heic'
+      case 'heif':
+        return 'image/heif'
       case 'mp4':
+      case 'm4v':
         return 'video/mp4'
       case 'webm':
         return 'video/webm'
+      case 'ogg':
+      case 'ogv':
+        return 'video/ogg'
       case 'avi':
         return 'video/x-msvideo'
       case 'mpeg':
         return 'video/mpeg'
       case 'mov':
         return 'video/quicktime'
+      case 'pdf':
+        return 'application/pdf'
       default:
-        return 'application/octet-stream'
+        return fallbackMime && fallbackMime.includes('/')
+          ? fallbackMime
+          : 'application/octet-stream'
     }
   }
 
@@ -79,7 +102,8 @@ class AWS {
       const command = new PutObjectCommand(uploadParams)
       await this.client.send(command)
       logger.info(`File uploaded successfully: ${fileName}`)
-      return `${env.get('R2_PUBLIC_URL')}/${fileName}`
+      const basePublicUrl = normalizeFileUrl(env.get('R2_PUBLIC_URL') || '').replace(/\/+$/, '')
+      return `${basePublicUrl}/${fileName}`
     } catch (error) {
       logger.error({ error }, 'Error uploading file to AWS S3')
       throw error
@@ -160,7 +184,14 @@ class AWS {
     const fileData = fs.readFileSync(file.tmpPath)
 
     try {
-      const url = await this.uploadFile(filename, fileData, this.getContentType(file.clientName))
+      const headerContentType =
+        file.headers?.['content-type'] ||
+        (file.type && file.subtype ? `${file.type}/${file.subtype}` : undefined)
+      const url = await this.uploadFile(
+        filename,
+        fileData,
+        this.getContentType(file.clientName, headerContentType)
+      )
       return {
         url,
         filename,
