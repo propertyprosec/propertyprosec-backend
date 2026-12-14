@@ -205,6 +205,7 @@ router
         router.get('/property/:propertyId', [AffiliatesController, 'isPropertyInShop'])
         router.get('/product/:productId', [AffiliatesController, 'isProductInShop'])
         router.get('/stats', [AffiliatesController, 'commisionSummary'])
+        router.get('/sales', [AffiliatesController, 'mySales'])
         router.post('/add-to-shop', [AffiliatesController, 'saveToShop'])
         router.post('/remove-from-shop', [AffiliatesController, 'removeFromShop'])
         router.delete('/remove-from-shop', [AffiliatesController, 'removeFromShop'])

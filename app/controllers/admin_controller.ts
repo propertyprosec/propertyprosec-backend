@@ -1,4 +1,5 @@
-import { getErrorObject, getErrorStatus } from '#helpers/error'
+import { errorResponse, getErrorObject, getErrorStatus } from '#helpers/error'
+import AdminAuditService from '#services/admin_audit'
 import { productCommission, propertyCommission } from '#helpers/general'
 import AffiliateProperty from '#models/affiliate_property'
 import AffiliateProduct from '#models/affiliate_product'
@@ -413,17 +414,37 @@ export default class AdminController {
     }
   }
 
-  async impersonateUser({ auth, response, params, bouncer }: HttpContext) {
+  async impersonateUser(ctx: HttpContext) {
+    const { auth, response, params, bouncer } = ctx
     try {
       await auth.authenticate()
       await bouncer.with('UserPolicy').authorize('isAdmin')
+      await bouncer.with('UserPolicy').authorize('canAdmin', 'users.manage')
 
-      const { userId } = params
-      const targetUser = await User.findOrFail(userId)
+      const admin = auth.user!
+      const targetUser = await User.findOrFail(params.userId)
 
-      // Generate a token for the target user
+      if (targetUser.id === admin.id) {
+        return response.badRequest(errorResponse('You cannot impersonate your own account'))
+      }
+
+      if (targetUser.role === 'admin') {
+        return response.forbidden(errorResponse('Admin accounts cannot be impersonated'))
+      }
+
+      // Short-lived token scoped to the target user; their existing tokens are left untouched
       const token = await User.accessTokens.create(targetUser, ['*'], {
-        expiresIn: '24hours', // Shorter expiry for impersonation
+        expiresIn: '2 hours',
+        name: `impersonation:${admin.id}`,
+      })
+
+      await AdminAuditService.record({
+        ctx,
+        admin,
+        action: 'user.impersonate',
+        entityType: 'user',
+        entityId: targetUser.id,
+        summary: `${admin.email} started impersonating ${targetUser.email}`,
       })
 
       return response.ok({
@@ -432,11 +453,11 @@ export default class AdminController {
         data: {
           token: token.toJSON(),
           user: targetUser.toJSON(),
-          impersonatedBy: auth.user!.id,
+          impersonatedBy: admin.id,
         },
       })
     } catch (error) {
-      return response.internalServerError(getErrorObject(error))
+      return response.status(getErrorStatus(error, 500)).send(getErrorObject(error))
     }
   }
 

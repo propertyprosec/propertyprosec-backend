@@ -1,5 +1,6 @@
 import { getErrorObject } from '#helpers/error'
-import { productCommission, propertyCommission } from '#helpers/general'
+import { computeEscrowSplit } from '#helpers/escrow'
+import Order from '#models/order'
 import AffiliateProduct from '#models/affiliate_product'
 import AffiliateProperty from '#models/affiliate_property'
 import Product from '#models/product'
@@ -11,6 +12,25 @@ import type { HttpContext } from '@adonisjs/core/http'
 import db from '@adonisjs/lucid/services/db'
 import { DateTime } from 'luxon'
 import { nanoid } from 'nanoid'
+
+// Commission shown in the shop must match what escrow actually pays on release.
+const propertyCommission = (p: any) =>
+  computeEscrowSplit(Number(p?.price || 0), true, {
+    itemType: 'property',
+    categoryId: p?.categoryId,
+    categoryName: p?.category?.name,
+    categoryMeta: p?.category?.meta,
+    propertyType: p?.type,
+  }).affiliateAmount
+
+const productCommission = (p: any) =>
+  computeEscrowSplit(Number(p?.price || 0), true, {
+    itemType: 'product',
+    categoryId: p?.categoryId,
+    categoryMeta: p?.category?.meta,
+  }).affiliateAmount
+
+const PENDING_ORDER_STATUSES = ['IN_ESCROW', 'DELIVERED', 'DISPUTED', 'WITHHELD']
 
 export default class AffiliatesController {
   async saveToShop({ auth, request, response }: HttpContext) {
@@ -28,7 +48,7 @@ export default class AffiliatesController {
       const { propertyId, productId } = await request.validateUsing(addToAffiliateShopValidator)
 
       if (productId) {
-        const product = await Product.find(productId)
+        const product = await Product.query().where('id', productId).preload('category').first()
         if (!product) {
           return response.notFound({
             status: 'error',
@@ -41,7 +61,7 @@ export default class AffiliatesController {
           .where('productId', productId)
           .first()
 
-        const commission = productCommission(Number(product.price || 0))
+        const commission = productCommission(product)
 
         if (existingAffiliateProduct) {
           existingAffiliateProduct.isActive = true
@@ -92,11 +112,7 @@ export default class AffiliatesController {
         .where('propertyId', propertyId!)
         .first()
 
-      const commission = propertyCommission(
-        property.price,
-        property.categoryId,
-        property.category?.name
-      )
+      const commission = propertyCommission(property)
 
       if (existingAffiliate) {
         existingAffiliate.isActive = true
@@ -225,11 +241,7 @@ export default class AffiliatesController {
         .filter((ap) => Boolean(ap.property))
         .map((ap) => {
           const propJson = ap.property.toJSON()
-          const expectedCommission = propertyCommission(
-            Number(propJson.price || 0),
-            propJson.categoryId,
-            propJson.category?.name
-          )
+          const expectedCommission = propertyCommission(propJson)
           return {
             ...propJson,
             commission: expectedCommission,
@@ -241,7 +253,7 @@ export default class AffiliatesController {
         .filter((ap) => Boolean(ap.product))
         .map((ap) => {
           const prodJson = ap.product.toJSON()
-          const expectedCommission = productCommission(Number(prodJson.price || 0))
+          const expectedCommission = productCommission(prodJson)
           return {
             ...prodJson,
             commission: expectedCommission,
@@ -336,7 +348,12 @@ export default class AffiliatesController {
         })
       }
 
-      const [salesCountResult, propertyShopCountResult, productShopCountResult] = await Promise.all([
+      const [
+        salesCountResult,
+        propertyShopCountResult,
+        productShopCountResult,
+        pendingResult,
+      ] = await Promise.all([
         db
           .from('transactions')
           .where('user_id', user.id)
@@ -357,6 +374,15 @@ export default class AffiliatesController {
           .where('is_active', true)
           .count('* as total')
           .first(),
+        db
+          .from('orders')
+          .where('affiliate_id', user.id)
+          .whereIn('status', PENDING_ORDER_STATUSES)
+          .select(
+            db.raw('COUNT(*) as total'),
+            db.raw('COALESCE(SUM(affiliate_amount), 0) as amount')
+          )
+          .first(),
       ])
 
       const noOfSales = Number(salesCountResult?.total || 0)
@@ -371,6 +397,8 @@ export default class AffiliatesController {
           affiliateWallet,
           noOfSales,
           shopItemsCount,
+          pendingCommission: Number(pendingResult?.amount || 0),
+          pendingSalesCount: Number(pendingResult?.total || 0),
         },
       })
     } catch (error) {
@@ -378,6 +406,43 @@ export default class AffiliatesController {
         error,
         'AffiliatesController.commisionSummary - Error in fetching commision summary'
       )
+      return response.internalServerError(getErrorObject(error))
+    }
+  }
+
+  /** Orders attributed to the signed-in affiliate, with commission status. */
+  async mySales({ auth, request, response, bouncer }: HttpContext) {
+    try {
+      await auth.authenticate()
+      await bouncer.with('UserPolicy').authorize('isAffiliate')
+      const user = auth.user!
+
+      const page = Math.max(1, Number(request.input('page', 1)) || 1)
+      const limit = Math.min(50, Math.max(1, Number(request.input('limit', 10)) || 10))
+
+      const orders = await Order.query()
+        .where('affiliateId', user.id)
+        .orderBy('created_at', 'desc')
+        .paginate(page, limit)
+
+      const json = orders.toJSON()
+      return response.ok({
+        success: true,
+        message: 'Referred sales fetched successfully',
+        data: json.data.map((o: any) => ({
+          id: o.id,
+          itemType: o.itemType,
+          itemTitle: o.itemTitle,
+          price: Number(o.price),
+          currency: o.currency,
+          commission: Number(o.affiliateAmount),
+          status: o.status,
+          createdAt: o.createdAt,
+          resolvedAt: o.resolvedAt,
+        })),
+        meta: json.meta,
+      })
+    } catch (error) {
       return response.internalServerError(getErrorObject(error))
     }
   }
