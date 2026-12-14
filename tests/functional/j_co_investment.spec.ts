@@ -3,7 +3,21 @@ import CoInvestmentProject from '#models/co_investment_project'
 import CoInvestmentShare from '#models/co_investment_share'
 import Transaction from '#models/transaction'
 import Wallet from '#models/wallet'
-import { createUser, resetDatabase } from '#tests/helpers'
+import { SAMPLE_JPEG_BUFFER, SAMPLE_PDF_BUFFER, createUser, resetDatabase } from '#tests/helpers'
+
+async function approveOfferingAsAdmin(client: any, projectId: string) {
+  const admin = await createUser('admin', { adminRole: 'super_admin' } as any)
+  const approveRes = await client
+    .patch(`/api/v1/admin/co-investments/${projectId}/status`)
+    .loginAs(admin)
+    .json({
+      status: 'OPEN',
+      titleVerified: true,
+      reviewNote: 'Title and valuation verified by PropertySec legal team.',
+    })
+  approveRes.assertStatus(200)
+  return approveRes
+}
 
 test.group('Module J - Co-Investment', (group) => {
   group.each.setup(async () => {
@@ -26,8 +40,12 @@ test.group('Module J - Co-Investment', (group) => {
     }
   })
 
-  test('J2 Create offering', async ({ client, assert }) => {
+  test('J2 Vendor offering starts in PENDING_REVIEW and requires Admin approval before investment', async ({
+    client,
+    assert,
+  }) => {
     const developer = await createUser('developer')
+    const buyer = await createUser('buyer')
 
     const res = await client.post('/api/v1/co-investments').loginAs(developer).json({
       title: 'Lekki Phase 1 Apartments',
@@ -37,11 +55,87 @@ test.group('Module J - Co-Investment', (group) => {
       totalSlots: 10,
       expectedRoiPercent: 18,
       holdingPeriodMonths: 12,
+      propertyType: 'Residential',
+      developmentStage: 'COMPLETED',
+      returnType: 'HYBRID',
+      roiBasis: 'ANNUALIZED',
+      payoutFrequency: 'ANNUALLY',
+      legalStructure: 'SPV_SHAREHOLDING',
+      titleDocumentType: 'Governor’s Consent',
+      exitStrategy: 'Asset disposal after 12 months with pro-rata net proceeds distribution.',
+      riskDisclosure: 'Real estate market liquidity and occupancy fluctuations.',
     })
 
     res.assertStatus(201)
+    const projectId = res.body().data.id
     assert.equal(Number(res.body().data.pricePerSlot), 100000)
-    assert.equal(res.body().data.status, 'OPEN')
+    assert.equal(res.body().data.status, 'PENDING_REVIEW')
+
+    // Hidden from public buyer Explore list while PENDING_REVIEW
+    const exploreBefore = await client.get('/api/v1/co-investments')
+    exploreBefore.assertStatus(200)
+    assert.equal((exploreBefore.body().data.data || []).length, 0)
+
+    // Buyer cannot initialize Paystack while PENDING_REVIEW
+    const prematureInit = await client
+      .post('/api/v1/transactions/initialize')
+      .loginAs(buyer)
+      .json({
+        type: 'co_investment',
+        amount: 100000,
+        callbackUrl: 'http://localhost:3000/verify?type=co_investment',
+        metadata: { projectId, slots: 1 },
+      })
+    prematureInit.assertStatus(400)
+
+    // Admin approves & marks title verified -> becomes OPEN
+    await approveOfferingAsAdmin(client, projectId)
+
+    const exploreAfter = await client.get('/api/v1/co-investments')
+    exploreAfter.assertStatus(200)
+    assert.equal((exploreAfter.body().data.data || []).length, 1)
+    assert.isTrue(exploreAfter.body().data.data[0].titleVerified)
+  })
+
+  test('J2b Admin-created offering goes OPEN immediately & sanitizes admin-only docs publicly', async ({
+    client,
+    assert,
+  }) => {
+    const developer = await createUser('developer')
+
+    const createRes = await client
+      .post('/api/v1/co-investments')
+      .loginAs(developer)
+      .fields({
+        title: 'Ikoyi Waterfront Residences',
+        description: 'Fractional luxury apartment with verified C of O and brochure.',
+        location: 'Ikoyi, Lagos',
+        targetAmount: '5000000',
+        totalSlots: '10',
+        titleDocumentType: 'Certificate of Occupancy (C of O)',
+      })
+      .file('images', SAMPLE_JPEG_BUFFER, { filename: 'facade.jpg', contentType: 'image/jpeg' })
+      .file('titleDocumentFile', SAMPLE_PDF_BUFFER, {
+        filename: 'secret-c-of-o.pdf',
+        contentType: 'application/pdf',
+      })
+      .file('brochureFile', SAMPLE_PDF_BUFFER, {
+        filename: 'investor-brochure.pdf',
+        contentType: 'application/pdf',
+      })
+
+    createRes.assertStatus(201)
+    const projectId = createRes.body().data.id
+    await approveOfferingAsAdmin(client, projectId)
+
+    // Public viewer sees brochure & verificationSummary, NOT raw secret-c-of-o.pdf URL
+    const publicShow = await client.get(`/api/v1/co-investments/${projectId}`)
+    publicShow.assertStatus(200)
+    const pubData = publicShow.body().data
+    assert.isTrue(pubData.verificationSummary.hasTitleDoc)
+    assert.isTrue(pubData.verificationSummary.titleVerified)
+    assert.equal(pubData.documents.length, 1)
+    assert.equal(pubData.documents[0].category, 'brochure')
   })
 
   test('J3 Rounding', async ({ client, assert }) => {
@@ -57,6 +151,7 @@ test.group('Module J - Co-Investment', (group) => {
     })
     createRes.assertStatus(201)
     const project = createRes.body().data
+    await approveOfferingAsAdmin(client, project.id)
 
     const initRes = await client
       .post('/api/v1/transactions/initialize')
@@ -91,6 +186,7 @@ test.group('Module J - Co-Investment', (group) => {
       totalSlots: 10,
     })
     const projectId = createRes.body().data.id
+    await approveOfferingAsAdmin(client, projectId)
 
     const initRes = await client
       .post('/api/v1/transactions/initialize')
@@ -141,6 +237,7 @@ test.group('Module J - Co-Investment', (group) => {
       totalSlots: 10,
     })
     const projectId = createRes.body().data.id
+    await approveOfferingAsAdmin(client, projectId)
 
     const exploitRes = await client
       .post(`/api/v1/co-investments/${projectId}/invest`)
@@ -153,30 +250,45 @@ test.group('Module J - Co-Investment', (group) => {
     assert.equal(project.status, 'OPEN')
   })
 
-  test('J6 Over subscription', async ({ client }) => {
+  test('J6 Over subscription & slot limits', async ({ client }) => {
     const developer = await createUser('developer')
     const buyer = await createUser('buyer')
 
     const createRes = await client.post('/api/v1/co-investments').loginAs(developer).json({
       title: 'Capped Slots Project',
-      description: 'Cannot subscribe to more slots than available.',
+      description: 'Cannot subscribe to more slots than available or outside min/max bounds.',
       location: 'Lagos',
       targetAmount: 1000000,
       totalSlots: 10,
+      minSlotsPerInvestor: 2,
+      maxSlotsPerInvestor: 4,
     })
     const projectId = createRes.body().data.id
+    await approveOfferingAsAdmin(client, projectId)
 
-    const initRes = await client
+    // Below minSlotsPerInvestor (1 < 2)
+    const belowMin = await client
       .post('/api/v1/transactions/initialize')
       .loginAs(buyer)
       .json({
         type: 'co_investment',
-        amount: 1100000,
+        amount: 100000,
         callbackUrl: 'http://localhost:3000/verify?type=co_investment',
-        metadata: { projectId, slots: 11 },
+        metadata: { projectId, slots: 1 },
       })
+    belowMin.assertStatus(400)
 
-    initRes.assertStatus(400)
+    // Above maxSlotsPerInvestor (5 > 4)
+    const aboveMax = await client
+      .post('/api/v1/transactions/initialize')
+      .loginAs(buyer)
+      .json({
+        type: 'co_investment',
+        amount: 500000,
+        callbackUrl: 'http://localhost:3000/verify?type=co_investment',
+        metadata: { projectId, slots: 5 },
+      })
+    aboveMax.assertStatus(400)
   })
 
   test('J8 Public investor PII', async ({ client, assert }) => {
@@ -191,6 +303,7 @@ test.group('Module J - Co-Investment', (group) => {
       totalSlots: 5,
     })
     const projectId = createRes.body().data.id
+    await approveOfferingAsAdmin(client, projectId)
 
     const initRes = await client
       .post('/api/v1/transactions/initialize')

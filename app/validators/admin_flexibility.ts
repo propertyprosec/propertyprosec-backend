@@ -198,8 +198,19 @@ export const resolveWithdrawalValidator = vine.compile(
 
 export const updateCoInvestmentStatusValidator = vine.compile(
   vine.object({
-    status: vine.enum(['OPEN', 'PAUSED', 'FUNDED', 'ACTIVE', 'CLOSED', 'CANCELLED']),
+    status: vine.enum([
+      'PENDING_REVIEW',
+      'OPEN',
+      'PAUSED',
+      'FUNDED',
+      'ACTIVE',
+      'CLOSED',
+      'CANCELLED',
+      'REJECTED',
+    ]),
     expectedRoiPercent: vine.number().min(0).max(500).nullable().optional(),
     holdingPeriodMonths: vine.number().min(1).max(240).nullable().optional(),
+    titleVerified: vine.boolean().optional(),
+    reviewNote: vine.string().trim().maxLength(1000).nullable().optional(),
   })
 )

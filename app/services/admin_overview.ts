@@ -213,9 +213,11 @@ export default class AdminOverviewService {
       }
 
       let openCoInvestments = 0
+      let pendingCoInvestments = 0
       let coInvestmentRaised = 0
       for (const row of coInvestmentSummaryRow as any[]) {
         if (row.status === 'OPEN') openCoInvestments += Number(row.total || 0)
+        if (row.status === 'PENDING_REVIEW') pendingCoInvestments += Number(row.total || 0)
         coInvestmentRaised += Number(row.raised || 0)
       }
 
@@ -280,6 +282,7 @@ export default class AdminOverviewService {
             activeDisbursedLoans: (loanCounts.disbursed || 0) + (loanCounts.overdue || 0),
             overdueLoans: loanCounts.overdue || 0,
             openCoInvestments,
+            pendingCoInvestments,
             coInvestmentRaised,
           },
         },
@@ -294,6 +297,7 @@ export default class AdminOverviewService {
           pendingWithdrawalAmount,
           pendingInvoices,
           totalUnverifiedInvoices,
+          pendingCoInvestments,
           totalActionItems:
             pendingProperties +
             pendingProducts +
@@ -302,7 +306,8 @@ export default class AdminOverviewService {
             pendingLoans +
             pendingInspections +
             pendingWithdrawals +
-            pendingInvoices,
+            pendingInvoices +
+            pendingCoInvestments,
         },
         monthlyTrends,
         recentTransactions: recentTransactions.map((tx) => tx.toJSON()),

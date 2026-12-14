@@ -331,6 +331,30 @@ export async function seedBaseData() {
 
     ALTER TABLE otps ADD COLUMN IF NOT EXISTS purpose VARCHAR(32) DEFAULT 'verify_email';
     ALTER TABLE otps ADD COLUMN IF NOT EXISTS attempts INTEGER DEFAULT 0;
+
+    ALTER TABLE co_investment_projects ADD COLUMN IF NOT EXISTS property_type VARCHAR(60) NULL;
+    ALTER TABLE co_investment_projects ADD COLUMN IF NOT EXISTS development_stage VARCHAR(60) NULL;
+    ALTER TABLE co_investment_projects ADD COLUMN IF NOT EXISTS full_address TEXT NULL;
+    ALTER TABLE co_investment_projects ADD COLUMN IF NOT EXISTS property_valuation NUMERIC(15, 2) NULL;
+    ALTER TABLE co_investment_projects ADD COLUMN IF NOT EXISTS vendor_equity_percent NUMERIC(6, 2) NULL;
+    ALTER TABLE co_investment_projects ADD COLUMN IF NOT EXISTS return_type VARCHAR(40) NULL;
+    ALTER TABLE co_investment_projects ADD COLUMN IF NOT EXISTS roi_basis VARCHAR(30) NULL;
+    ALTER TABLE co_investment_projects ADD COLUMN IF NOT EXISTS payout_frequency VARCHAR(30) NULL;
+    ALTER TABLE co_investment_projects ADD COLUMN IF NOT EXISTS min_slots_per_investor INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE co_investment_projects ADD COLUMN IF NOT EXISTS max_slots_per_investor INTEGER NULL;
+    ALTER TABLE co_investment_projects ADD COLUMN IF NOT EXISTS funding_deadline TIMESTAMPTZ NULL;
+    ALTER TABLE co_investment_projects ADD COLUMN IF NOT EXISTS minimum_funding_rule VARCHAR(40) NULL;
+    ALTER TABLE co_investment_projects ADD COLUMN IF NOT EXISTS management_fee_percent NUMERIC(5, 2) NULL;
+    ALTER TABLE co_investment_projects ADD COLUMN IF NOT EXISTS legal_structure VARCHAR(80) NULL;
+    ALTER TABLE co_investment_projects ADD COLUMN IF NOT EXISTS exit_strategy TEXT NULL;
+    ALTER TABLE co_investment_projects ADD COLUMN IF NOT EXISTS risk_disclosure TEXT NULL;
+    ALTER TABLE co_investment_projects ADD COLUMN IF NOT EXISTS title_document_type VARCHAR(100) NULL;
+    ALTER TABLE co_investment_projects ADD COLUMN IF NOT EXISTS title_verified BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE co_investment_projects ADD COLUMN IF NOT EXISTS review_note TEXT NULL;
+    ALTER TABLE co_investment_projects ADD COLUMN IF NOT EXISTS gallery_urls JSONB NULL;
+    ALTER TABLE co_investment_projects ADD COLUMN IF NOT EXISTS documents JSONB NULL;
+    ALTER TABLE co_investment_projects DROP CONSTRAINT IF EXISTS co_investment_projects_status_check;
+    ALTER TABLE co_investment_projects ADD CONSTRAINT co_investment_projects_status_check CHECK (status IN ('PENDING_REVIEW', 'OPEN', 'PAUSED', 'FUNDED', 'ACTIVE', 'CLOSED', 'CANCELLED', 'REJECTED'));
   `)
 }
 

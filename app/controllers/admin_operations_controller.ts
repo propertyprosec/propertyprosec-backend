@@ -530,7 +530,14 @@ export default class AdminOperationsController {
       if (payload.holdingPeriodMonths !== undefined) {
         project.holdingPeriodMonths = payload.holdingPeriodMonths
       }
+      if (payload.titleVerified !== undefined) {
+        project.titleVerified = payload.titleVerified
+      }
+      if (payload.reviewNote !== undefined) {
+        project.reviewNote = payload.reviewNote
+      }
       await project.save()
+      await AdminOverviewService.invalidateCache()
 
       await AdminAuditService.record({
         ctx,

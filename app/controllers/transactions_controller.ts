@@ -314,23 +314,17 @@ export default class TransactionsController {
               message: 'Co-investment project not found',
             })
           }
-          if (project.status !== 'OPEN') {
-            return response.badRequest({
-              success: false,
-              message: `Co-investment project is currently ${project.status}`,
-            })
-          }
           const requestedSlots = Math.floor(Number(metadata.slots))
-          if (!Number.isFinite(requestedSlots) || requestedSlots < 1) {
-            return response.badRequest({
-              success: false,
-              message: 'Slots must be at least 1',
+          try {
+            await CoInvestmentsController.validateSlotEligibility({
+              project,
+              investorId: user.id,
+              slots: requestedSlots,
             })
-          }
-          if (requestedSlots > Number(project.availableSlots)) {
+          } catch (eligibilityErr: any) {
             return response.badRequest({
               success: false,
-              message: `Only ${project.availableSlots} slots remain available`,
+              message: eligibilityErr?.message || 'Invalid co-investment slot request',
             })
           }
           finalAmount = Math.round(Number(project.pricePerSlot) * requestedSlots * 100) / 100
