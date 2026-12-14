@@ -1,3 +1,5 @@
+import { createHmac, timingSafeEqual } from 'node:crypto'
+import env from '#start/env'
 import { getErrorObject } from '#helpers/error'
 import { parseJsonObject } from '#helpers/general'
 import { koboToNaira } from '#helpers/currency'
@@ -1323,8 +1325,93 @@ export default class TransactionsController {
     }
   }
 
+  /**
+   * Safety net for buyers who pay but never return to /verify (closed tab, lost
+   * connection). Re-verifies with Paystack and creates the same records verifyTransaction
+   * would. Skips anything already processed.
+   */
+  private async settleFromWebhook(reference: string, logger: HttpContext['logger']) {
+    try {
+      const existing = await Transaction.query().where('reference', reference).first()
+      if (existing) return
+
+      const paystackResponse = await PaymentService.verifyTransaction({
+        provider: 'paystack',
+        reference,
+      })
+      if (!paystackResponse || paystackResponse.status !== 'success') return
+
+      const rawMeta = paystackResponse.metadata as unknown
+      const meta = (
+        typeof rawMeta === 'string'
+          ? parseJsonObject(rawMeta)
+          : rawMeta && typeof rawMeta === 'object'
+            ? rawMeta
+            : {}
+      ) as PaystackMetadata
+      if (!meta?.type || !meta.userId) return
+
+      const user = await User.find(meta.userId)
+      if (!user) return
+      const amountInNaira = koboToNaira(paystackResponse.amount) || 0
+
+      switch (meta.type) {
+        case 'property_purchase':
+          await this.handlePropertyPurchaseTransaction(
+            user,
+            amountInNaira,
+            null,
+            reference,
+            paystackResponse,
+            meta,
+            logger
+          )
+          break
+        case 'product_purchase':
+          await this.handleProductPurchaseTransaction(
+            user,
+            amountInNaira,
+            reference,
+            paystackResponse,
+            meta
+          )
+          break
+        case 'inspection':
+          await this.handleInspectionTransaction(
+            user,
+            amountInNaira,
+            null,
+            reference,
+            paystackResponse,
+            meta
+          )
+          break
+        default:
+          // Other types are still settled through /verify.
+          break
+      }
+    } catch (error) {
+      // The buyer may be verifying at the same moment; a duplicate or conflict is fine.
+      logger.error(error, `Webhook settlement failed for ${reference}`)
+    }
+  }
+
   async webhook({ request, response, logger }: HttpContext) {
     try {
+      const signature = request.header('x-paystack-signature')
+      const rawBody = request.raw() || ''
+      const expected = createHmac('sha512', env.get('PAYSTACK_SECRET_KEY'))
+        .update(rawBody)
+        .digest('hex')
+      const signatureValid =
+        !!signature &&
+        signature.length === expected.length &&
+        timingSafeEqual(Buffer.from(signature), Buffer.from(expected))
+      if (!signatureValid) {
+        logger.warn('Paystack webhook rejected: invalid signature')
+        return response.unauthorized({ success: false, message: 'Invalid signature' })
+      }
+
       const { event, data } = request.body() || {}
       logger.info({ event }, 'Paystack webhook received')
 
@@ -1334,6 +1421,7 @@ export default class TransactionsController {
           payment.status = 'SUCCESS'
           await payment.save()
         }
+        await this.settleFromWebhook(data.reference, logger)
       }
 
       return response.ok({

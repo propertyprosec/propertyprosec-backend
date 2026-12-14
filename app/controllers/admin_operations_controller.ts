@@ -401,9 +401,10 @@ export default class AdminOperationsController {
           throw new Error(`Withdrawal is already marked as ${tx.status}.`)
         }
 
+        const owner = await User.query({ client: trx }).where('id', tx.userId).first()
         const wallet = await Wallet.query({ client: trx })
           .where('userId', tx.userId)
-          .where('type', 'affiliate')
+          .where('type', owner?.role === 'affiliate' ? 'affiliate' : 'main')
           .forUpdate()
           .first()
 
@@ -421,7 +422,7 @@ export default class AdminOperationsController {
           ...existingMeta,
           rejectedBy: auth.user!.id,
           rejectedAt: DateTime.now().toISO(),
-          note: payload.note || 'Rejected by administrator and refunded to affiliate wallet',
+          note: payload.note || 'Rejected by administrator and refunded to wallet',
         })
         await tx.useTransaction(trx).save()
         return tx

@@ -468,10 +468,20 @@ export default class AffiliatesController {
         })
       }
 
+      // Affiliates are paid into the affiliate wallet; vendors (landlord, developer, lawyer)
+      // are paid into the main wallet by EscrowService.release.
+      const walletType = user.role === 'affiliate' ? 'affiliate' : 'main'
+      if (!['affiliate', 'landlord', 'developer', 'lawyer'].includes(user.role)) {
+        return response.forbidden({
+          status: 'error',
+          message: 'Your account type cannot request payouts.',
+        })
+      }
+
       const result = await db.transaction(async (trx) => {
         const wallet = await Wallet.query({ client: trx })
           .where('userId', user.id)
-          .where('type', 'affiliate')
+          .where('type', walletType)
           .forUpdate()
           .first()
 
@@ -487,7 +497,7 @@ export default class AffiliatesController {
         const withdrawalTx = await Transaction.create(
           {
             userId: user.id,
-            transactionType: 'AFFILIATE',
+            transactionType: user.role === 'affiliate' ? 'AFFILIATE' : 'ESCROW_RELEASE',
             amount: rawAmount,
             actualAmount: rawAmount,
             type: 'wallet:debit',
