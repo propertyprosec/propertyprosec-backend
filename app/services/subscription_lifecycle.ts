@@ -40,12 +40,12 @@ export default class SubscriptionLifecycleService {
     switch (String(planOrName || '').toUpperCase()) {
       case 'FREE':
         return 5
-      case 'GOLD':
+      case 'BRONZE':
         return 30
       case 'SILVER':
       case 'PLATINUM':
         return 70
-      case 'BRONZE':
+      case 'GOLD':
       case 'UNLIMITED':
         return Infinity
       default:

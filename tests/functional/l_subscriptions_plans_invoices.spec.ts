@@ -122,10 +122,10 @@ test.group('Module L - Plans, Subscriptions, Invoices', (group) => {
     videoProdRes.assertStatus(201)
   })
 
-  test('L5 BRONZE benefits', async ({ client, assert }) => {
+  test('L5 GOLD benefits', async ({ client, assert }) => {
     const landlord = await createUser('landlord')
-    const bronze1m = await Plan.query().where('name', 'BRONZE').where('duration', 1).firstOrFail()
-    await subscribeUserToPlan(client, landlord, bronze1m)
+    const gold1m = await Plan.query().where('name', 'GOLD').where('duration', 1).firstOrFail()
+    await subscribeUserToPlan(client, landlord, gold1m)
 
     const prop = await createProperty({ user: landlord, status: 'published' })
 
@@ -212,6 +212,12 @@ test.group('Module L - Plans, Subscriptions, Invoices', (group) => {
     const landlord = await createUser('landlord')
     const plansRes = await client.get('/api/v1/plans').loginAs(landlord).qs({ duration: 1 })
     plansRes.assertStatus(200)
+
+    const paidPlanNames = plansRes
+      .body()
+      .data.filter((p: any) => p.name !== 'FREE')
+      .map((p: any) => p.name)
+    assert.deepEqual(paidPlanNames, ['BRONZE', 'SILVER', 'GOLD'])
 
     const freeOrGold = plansRes
       .body()

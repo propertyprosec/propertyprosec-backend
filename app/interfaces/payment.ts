@@ -17,7 +17,7 @@ export type TransactionType =
   | 'loan_repayment'
   | 'affiliate'
 
-export type PlanName = 'FREE' | 'GOLD' | 'SILVER' | 'BRONZE' | 'PLATINUM' | 'UNLIMITED'
+export type PlanName = 'FREE' | 'BRONZE' | 'SILVER' | 'GOLD' | 'PLATINUM' | 'UNLIMITED'
 
 export interface PaystackVerifyTransactionResponse {
   id: number

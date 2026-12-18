@@ -211,17 +211,17 @@ export default class ProductService {
       if (activePlan) {
         if (typeof activePlan.rankPriority === 'number') {
           rankScore = activePlan.rankPriority
-        } else if (activePlanName === 'BRONZE' || activePlanName === 'UNLIMITED') {
+        } else if (activePlanName === 'GOLD' || activePlanName === 'UNLIMITED') {
           rankScore = 1
         } else if (activePlanName === 'SILVER' || activePlanName === 'PLATINUM') {
           rankScore = 2
-        } else if (activePlanName === 'GOLD') {
+        } else if (activePlanName === 'BRONZE') {
           rankScore = 3
         }
 
         if (typeof activePlan.frontPageEligible === 'boolean') {
           isFrontPage = activePlan.frontPageEligible
-        } else if (activePlanName === 'BRONZE' || activePlanName === 'UNLIMITED') {
+        } else if (activePlanName === 'GOLD' || activePlanName === 'UNLIMITED') {
           isFrontPage = true
         }
       }

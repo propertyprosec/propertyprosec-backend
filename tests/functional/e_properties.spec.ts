@@ -531,24 +531,24 @@ test.group('Module E - Properties Marketplace', (group) => {
   })
 
   test('E26 Ranking order', async ({ client, assert }) => {
-    const bronzeOwner = await createUser('landlord')
-    const bronzePlan = await Plan.query().where('name', 'BRONZE').firstOrFail()
+    const goldOwner = await createUser('landlord')
+    const goldPlan = await Plan.query().where('name', 'GOLD').firstOrFail()
     const sub = await Subscription.create({
-      userId: bronzeOwner.id,
-      planId: bronzePlan.id,
+      userId: goldOwner.id,
+      planId: goldPlan.id,
       startDate: DateTime.now().toISO(),
       endDate: DateTime.now().plus({ months: 1 }).toISO(),
-      totalPrice: bronzePlan.price,
+      totalPrice: goldPlan.price,
     })
-    bronzeOwner.subscriptionId = sub.id
-    bronzeOwner.subscriptionStatus = 'active'
-    bronzeOwner.subscriptionEndDate = DateTime.now().plus({ months: 1 }).toISO()
-    await bronzeOwner.save()
+    goldOwner.subscriptionId = sub.id
+    goldOwner.subscriptionStatus = 'active'
+    goldOwner.subscriptionEndDate = DateTime.now().plus({ months: 1 }).toISO()
+    await goldOwner.save()
 
-    const bronzeProp = await createProperty({ user: bronzeOwner, title: 'Oldest Bronze Featured' })
+    const goldProp = await createProperty({ user: goldOwner, title: 'Oldest Gold Featured' })
     await db
       .from('properties')
-      .where('id', bronzeProp.id)
+      .where('id', goldProp.id)
       .update({ created_at: DateTime.now().minus({ days: 30 }).toSQL() })
 
     const freeOwner = await createUser('developer')
@@ -559,7 +559,7 @@ test.group('Module E - Properties Marketplace', (group) => {
     const page1Res = await client.get('/api/v1/properties').qs({ page: 1, limit: 10 })
     page1Res.assertStatus(200)
     const ids = page1Res.body().data.data.map((p: any) => p.id)
-    assert.include(ids, bronzeProp.id)
+    assert.include(ids, goldProp.id)
   })
 
   test('E28 View counter', async ({ client, assert }) => {

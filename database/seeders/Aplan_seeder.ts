@@ -6,7 +6,7 @@ import { UUID_NAMESPACES } from '../../app/constants/namespaces.js'
 
 const mockFeatures = {
   FREE: ['5 posts a month.', 'Basic listing visibility.', 'Standard support.'],
-  GOLD: [
+  BRONZE: [
     '30 posts a month.',
     'Enhanced listing visibility.',
     'Priority support.',
@@ -19,7 +19,7 @@ const mockFeatures = {
     'Prioritized listing display.',
     'Video upload capability.',
   ],
-  BRONZE: [
+  GOLD: [
     'Unlimited posts a month.',
     'Front page display.',
     'Maximum listing visibility.',
@@ -40,26 +40,26 @@ export default class extends BaseSeeder {
         order: 0,
       },
 
-      // GOLD Plans (₦10k/mo - 30 posts/month)
+      // BRONZE Plans (₦10k/mo - 30 posts/month)
       {
-        name: 'GOLD',
-        features: JSON.stringify(mockFeatures.GOLD),
+        name: 'BRONZE',
+        features: JSON.stringify(mockFeatures.BRONZE),
         price: 10000,
         currency: 'NGN',
         duration: 1,
         order: 1,
       },
       {
-        name: 'GOLD',
-        features: JSON.stringify(mockFeatures.GOLD),
+        name: 'BRONZE',
+        features: JSON.stringify(mockFeatures.BRONZE),
         price: 28000,
         currency: 'NGN',
         duration: 3,
         order: 1,
       },
       {
-        name: 'GOLD',
-        features: JSON.stringify(mockFeatures.GOLD),
+        name: 'BRONZE',
+        features: JSON.stringify(mockFeatures.BRONZE),
         price: 54000,
         currency: 'NGN',
         duration: 6,
@@ -92,26 +92,26 @@ export default class extends BaseSeeder {
         order: 2,
       },
 
-      // BRONZE Plans (₦200k/mo - Unlimited + Front page display)
+      // GOLD Plans (₦200k/mo - Unlimited + Front page display)
       {
-        name: 'BRONZE',
-        features: JSON.stringify(mockFeatures.BRONZE),
+        name: 'GOLD',
+        features: JSON.stringify(mockFeatures.GOLD),
         price: 200000,
         currency: 'NGN',
         duration: 1,
         order: 3,
       },
       {
-        name: 'BRONZE',
-        features: JSON.stringify(mockFeatures.BRONZE),
+        name: 'GOLD',
+        features: JSON.stringify(mockFeatures.GOLD),
         price: 560000,
         currency: 'NGN',
         duration: 3,
         order: 3,
       },
       {
-        name: 'BRONZE',
-        features: JSON.stringify(mockFeatures.BRONZE),
+        name: 'GOLD',
+        features: JSON.stringify(mockFeatures.GOLD),
         price: 1080000,
         currency: 'NGN',
         duration: 6,
@@ -126,13 +126,13 @@ export default class extends BaseSeeder {
       const postLimit =
         upperName === 'FREE'
           ? 5
-          : upperName === 'GOLD'
+          : upperName === 'BRONZE'
             ? 30
             : upperName === 'SILVER'
               ? 70
               : null
       const rankPriority =
-        upperName === 'BRONZE' ? 1 : upperName === 'SILVER' ? 2 : upperName === 'GOLD' ? 3 : 4
+        upperName === 'GOLD' ? 1 : upperName === 'SILVER' ? 2 : upperName === 'BRONZE' ? 3 : 4
 
       await Plan.updateOrCreate(
         {
@@ -149,9 +149,9 @@ export default class extends BaseSeeder {
           order: plan.order,
           postLimit,
           rankPriority,
-          frontPageEligible: upperName === 'BRONZE',
+          frontPageEligible: upperName === 'GOLD',
           allowVideo: upperName !== 'FREE',
-          isPopular: upperName === 'GOLD',
+          isPopular: upperName === 'SILVER',
           isActive: true,
         }
       )
