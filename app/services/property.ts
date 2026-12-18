@@ -37,9 +37,9 @@ export default class PropertyService {
 
   static async fetchProperties({ page, limit, filters, isAdmin }: FetchPropertiesOptions) {
     const settings = await PlatformSettingsService.getAll()
-    try {
-      await SubscriptionLifecycleService.processExpiredSubscriptions()
-    } catch {}
+    if (!isAdmin) {
+      SubscriptionLifecycleService.maybeProcessExpiredSubscriptions()
+    }
 
     const {
       status: rawStatus,
@@ -65,7 +65,11 @@ export default class PropertyService {
     const effectiveStatus = normalizedStatus && normalizedStatus !== 'all' ? normalizedStatus : null
     const statusIsSold = effectiveStatus === 'sold'
 
-    const properties = await Property.query()
+    const safePage = Math.max(1, Number(page) || 1)
+    const safeLimit = Math.max(1, Number(limit) || 20)
+    const paginateInSql = isAdmin && !frontPage && !shopOnly
+
+    const baseQuery = Property.query()
       .if(!isAdmin, (query) => {
         if (!statusIsSold) {
           query.where('availability', '!=', 'sold')
@@ -144,7 +148,18 @@ export default class PropertyService {
       })
       .orderBy('created_at', 'desc')
 
-    const allPropertiesJSON = properties.map((p) => p.toJSON())
+    let paginatedMeta: any = null
+    let allPropertiesJSON: any[] = []
+
+    if (paginateInSql) {
+      const paginated = await baseQuery.paginate(safePage, safeLimit)
+      const json = paginated.toJSON() as { data: any[]; meta: any }
+      paginatedMeta = json.meta
+      allPropertiesJSON = json.data
+    } else {
+      const properties = await baseQuery
+      allPropertiesJSON = properties.map((p) => p.toJSON())
+    }
 
     const rankedData = allPropertiesJSON.map((property) => {
       const cleanProperty = {
@@ -340,12 +355,17 @@ export default class PropertyService {
       return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     })
 
+    if (paginateInSql) {
+      return {
+        meta: paginatedMeta,
+        data: rankedData,
+      }
+    }
+
     const frontPageItems = frontPage ? rankedData.filter((item) => item.isFrontPage) : []
     const effectiveList = frontPage && frontPageItems.length > 0 ? frontPageItems : rankedData
 
     const total = effectiveList.length
-    const safePage = Math.max(1, Number(page) || 1)
-    const safeLimit = Math.max(1, Number(limit) || 20)
     const lastPage = Math.max(1, Math.ceil(total / safeLimit))
     const startIndex = (safePage - 1) * safeLimit
     const paginatedSlice = effectiveList.slice(startIndex, startIndex + safeLimit)

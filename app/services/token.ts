@@ -54,8 +54,13 @@ export default class AuthTokenService {
 
   static async revokeAuthToken(user: User) {
     try {
-      const existingToken = await User.accessTokens.all(user)
+      const currentIdentifier = user.currentAccessToken?.identifier
+      if (currentIdentifier) {
+        await User.accessTokens.delete(user, currentIdentifier)
+        return
+      }
 
+      const existingToken = await User.accessTokens.all(user)
       if (existingToken && existingToken.length > 0) {
         await User.accessTokens.delete(user, existingToken[0].identifier)
       }

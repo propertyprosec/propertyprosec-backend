@@ -79,17 +79,39 @@ export default class SubscriptionLifecycleService {
     return isSubscribed
   }
 
+  private static lastSweepAt = 0
+  private static sweepInFlight = false
+  private static readonly SWEEP_TTL_MS = 5 * 60 * 1000
+
+  /**
+   * Non-blocking throttled sweep for listing read paths so GET requests never stall.
+   */
+  static maybeProcessExpiredSubscriptions() {
+    const nowMs = Date.now()
+    if (this.sweepInFlight || nowMs - this.lastSweepAt < this.SWEEP_TTL_MS) {
+      return
+    }
+    this.sweepInFlight = true
+    this.lastSweepAt = nowMs
+    void this.processExpiredSubscriptions()
+      .catch(() => {})
+      .finally(() => {
+        this.sweepInFlight = false
+      })
+  }
+
   static async processExpiredSubscriptions(userId?: string) {
+    const now = DateTime.now()
     const query = User.query()
       .where('subscriptionStatus', 'active')
       .whereNotNull('subscriptionEndDate')
+      .where('subscriptionEndDate', '<=', now.toISO()!)
 
     if (userId) {
       query.where('id', userId)
     }
 
     const users = await query
-    const now = DateTime.now()
     let expiredUsers = 0
     let archivedListings = 0
 

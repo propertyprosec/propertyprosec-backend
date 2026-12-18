@@ -12,6 +12,8 @@ import { FILE_CATEGORY_ENUM } from '#interfaces/file'
 import db from '@adonisjs/lucid/services/db'
 import PropertyPurchase from '#models/property_purchase'
 import InspectionDetail from '#models/inspection_detail'
+import Product from '#models/product'
+import SubscriptionLifecycleService from '#services/subscription_lifecycle'
 import { DateTime } from 'luxon'
 
 export default class UsersController {
@@ -25,6 +27,8 @@ export default class UsersController {
         })
       }
 
+      await SubscriptionLifecycleService.processExpiredSubscriptions(auth.user.id)
+
       const user = await User.query()
         .where('id', auth.user.id)
         .preload('properties', (query) => {
@@ -37,9 +41,31 @@ export default class UsersController {
         })
         .first()
 
+      const activePlan = user?.subscriptionStatus === 'active' ? user.subscription?.plan : null
+      const resolvedPostLimit =
+        user?.role === 'admin'
+          ? Infinity
+          : await SubscriptionLifecycleService.resolveEffectivePostLimit(activePlan)
+      const productCountResult = user
+        ? await Product.query().where('userId', user.id).count('* as total')
+        : []
+      const productCount = Number(productCountResult[0]?.$extras?.total ?? 0)
+      const propertyCount = user?.properties?.length ?? 0
+
       const serializedUser = user
         ? {
             ...user.toJSON(),
+            uploadLimits: {
+              propertyCount,
+              productCount,
+              postLimit: Number.isFinite(resolvedPostLimit) ? resolvedPostLimit : null,
+              canUploadVideo:
+                user.role === 'admin' ||
+                SubscriptionLifecycleService.canUploadVideo(
+                  activePlan,
+                  user.subscriptionStatus === 'active'
+                ),
+            },
             ...(user.role === 'admin'
               ? {
                   resolvedAdminRole: resolveAdminSubRole(user),

@@ -44,9 +44,9 @@ export default class ProductService {
 
   static async fetchProducts({ page, limit, filters, isAdmin }: FetchProductsOptions) {
     await PlatformSettingsService.getAll()
-    try {
-      await SubscriptionLifecycleService.processExpiredSubscriptions()
-    } catch {}
+    if (!isAdmin) {
+      SubscriptionLifecycleService.maybeProcessExpiredSubscriptions()
+    }
 
     const {
       status: rawStatus,
