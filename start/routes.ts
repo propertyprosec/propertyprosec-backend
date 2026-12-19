@@ -27,6 +27,7 @@ const CitiesController = () => import('#controllers/cities_controller')
 const SubscriptionsController = () => import('#controllers/subscriptions_controller')
 const AdminController = () => import('#controllers/admin_controller')
 const AdminOperationsController = () => import('#controllers/admin_operations_controller')
+const AdminLocationsController = () => import('#controllers/admin_locations_controller')
 const PlatformSettingsController = () => import('#controllers/platform_settings_controller')
 const InvoicesController = () => import('#controllers/invoices_controller')
 const SettingsController = () => import('#controllers/settings_controller')
@@ -68,6 +69,15 @@ router
         // Platform Settings
         router.get('/platform-settings', [PlatformSettingsController, 'adminShow'])
         router.patch('/platform-settings/:section', [PlatformSettingsController, 'adminUpdate'])
+
+        // Custom States & Cities
+        router.get('/locations', [AdminLocationsController, 'index'])
+        router.post('/states', [AdminLocationsController, 'storeState'])
+        router.patch('/states/:id', [AdminLocationsController, 'updateState'])
+        router.delete('/states/:id', [AdminLocationsController, 'destroyState'])
+        router.post('/cities', [AdminLocationsController, 'storeCity'])
+        router.patch('/cities/:id', [AdminLocationsController, 'updateCity'])
+        router.delete('/cities/:id', [AdminLocationsController, 'destroyCity'])
 
         // Subscription Plans & Manual Grants
         router.get('/plans', [PlansContoller, 'adminIndex'])

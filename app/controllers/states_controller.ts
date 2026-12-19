@@ -12,7 +12,7 @@ export default class StatesController {
         factory: async () => {
           const result = await State.query()
             .where('countryId', 161)
-            .preload('cities')
+            .preload('cities', (q) => q.orderBy('name', 'asc'))
             .orderBy('name', 'asc')
           return result.map((r) => r.toJSON())
         },

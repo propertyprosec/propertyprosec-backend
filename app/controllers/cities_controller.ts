@@ -65,12 +65,16 @@ export default class CitiesController {
 
       const city = await City.findByOrFail('id', params.id)
 
-      const { name, stateId, isActive } = await request.validateUsing(updateCityValidator)
+      const { name, stateId, type, latitude, longitude, meta } =
+        await request.validateUsing(updateCityValidator)
 
       const payload = {
-        name,
-        stateId,
-        isActive,
+        ...(name !== undefined ? { name } : {}),
+        ...(stateId !== undefined ? { stateId } : {}),
+        ...(type !== undefined ? { type } : {}),
+        ...(latitude !== undefined ? { latitude } : {}),
+        ...(longitude !== undefined ? { longitude } : {}),
+        ...(meta !== undefined ? { meta: meta ?? undefined } : {}),
       }
 
       await city.merge(payload).save()
