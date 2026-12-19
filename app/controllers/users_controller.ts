@@ -112,7 +112,11 @@ export default class UsersController {
       const user = auth.user!
 
       const payload = await request.validateUsing(updateProfileValidator, {
-        meta: { userId: user.id },
+        meta: {
+          userId: user.id,
+          currentPhone: user.phoneNumber,
+          currentBankAccountNumber: user.bankAccountNumber,
+        },
       })
 
       if (payload.password && payload.oldPassword) {
@@ -401,18 +405,42 @@ export default class UsersController {
         })
       }
 
-      if (requester.role !== 'admin' && requester.id !== params.id) {
-        return response.forbidden({
-          success: false,
-          message: 'You are not authorized to view this user profile',
-        })
-      }
+      const isAdminOrOwner =
+        requester.role === 'admin' || requester.id === params.id
 
       const user = await User.query()
         .where('id', params.id)
-        .preload('profileFiles')
-        .preload('banks')
+        .preload('profileFiles', (fileQuery) => {
+          if (!isAdminOrOwner) {
+            fileQuery.where('file_category', 'profile_image')
+          }
+        })
+        .if(isAdminOrOwner, (q) => q.preload('banks'))
         .firstOrFail()
+
+      if (!isAdminOrOwner) {
+        return response.ok({
+          success: true,
+          message: 'User fetched successfully',
+          data: {
+            id: user.id,
+            fullName: user.fullName,
+            role: user.role,
+            email: user.email,
+            phoneNumber: user.phoneNumber,
+            emailVerified: user.emailVerified,
+            stateOfResidence: user.stateOfResidence,
+            cityOfResidence: user.cityOfResidence,
+            stateOfOrigin: user.stateOfOrigin,
+            nationality: user.nationality,
+            businessName: user.businessName,
+            businessRegNo: user.businessRegNo,
+            businessAddress: user.businessAddress,
+            profileFiles: user.profileFiles,
+            createdAt: user.createdAt,
+          },
+        })
+      }
 
       return response.ok({
         success: true,
@@ -434,7 +462,11 @@ export default class UsersController {
 
       const rawBody = request.body() || {}
       const payload = await request.validateUsing(updateProfileValidator, {
-        meta: { userId: user.id },
+        meta: {
+          userId: user.id,
+          currentPhone: user.phoneNumber,
+          currentBankAccountNumber: user.bankAccountNumber,
+        },
       })
 
       // Update user fields

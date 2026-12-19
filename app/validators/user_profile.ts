@@ -7,6 +7,9 @@ export const updateProfileValidator = vine.compile(
       .string()
       .minLength(11)
       .unique(async (db, value, field) => {
+        if (field.meta?.currentPhone && value.trim() === field.meta.currentPhone) {
+          return true
+        }
         const query = db.from('users').where('phone_number', value)
         if (field.meta?.userId) {
           query.whereNot('id', field.meta.userId)
@@ -44,6 +47,12 @@ export const updateProfileValidator = vine.compile(
       .use(
         vine.createRule(async (value, _opts, field) => {
           if (!value || typeof value !== 'string') return
+          if (
+            field.meta?.currentBankAccountNumber &&
+            value.trim() === field.meta.currentBankAccountNumber
+          ) {
+            return
+          }
           const { default: db } = await import('@adonisjs/lucid/services/db')
           const q = db.from('users').where('bank_account_number', value)
           if (field.meta?.userId) q.whereNot('id', field.meta.userId)
