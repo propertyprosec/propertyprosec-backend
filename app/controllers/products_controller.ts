@@ -148,21 +148,24 @@ export default class ProductsController {
       const canUploadVideo =
         (authenticatedUser.role === 'admin' && !targetUserId) ||
         SubscriptionLifecycleService.canUploadVideo(userPlan?.plan, isSubscribed)
-      const { files, fileCaptions, existingFileCaptions: _, ...payload } =
+      const { files, fileCaptions, existingFileCaptions: _, allowDuplicateTitle, ...payload } =
         await request.validateUsing(createProductValidator)
       const fileCaptionsMap = parseJsonObject(fileCaptions)
 
-      const productExists = await Product.query()
-        .where('userId', targetUserIdForProduct)
-        .andWhere('title', payload.title)
-        .andWhere('categoryId', payload.categoryId)
-        .first()
+      if (!allowDuplicateTitle) {
+        const productExists = await Product.query()
+          .where('userId', targetUserIdForProduct)
+          .andWhere('title', payload.title)
+          .andWhere('categoryId', payload.categoryId)
+          .first()
 
-      if (productExists) {
-        return response.badRequest({
-          success: false,
-          message: 'You have already created a product with this title in the same category.',
-        })
+        if (productExists) {
+          return response.conflict({
+            success: false,
+            code: 'DUPLICATE_TITLE_IN_CATEGORY',
+            message: 'You have already created a product with this title in the same category.',
+          })
+        }
       }
 
       if (!files || !Array.isArray(files) || files.length < 2) {

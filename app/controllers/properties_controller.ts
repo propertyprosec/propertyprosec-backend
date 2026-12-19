@@ -116,21 +116,24 @@ export default class PropertiesController {
       const canUploadVideo =
         (authenticatedUser.role === 'admin' && !targetUserId) ||
         SubscriptionLifecycleService.canUploadVideo(userPlan?.plan, isSubscribed)
-      const { files, fileCaptions, existingFileCaptions: _, ...payload } =
+      const { files, fileCaptions, existingFileCaptions: _, allowDuplicateTitle, ...payload } =
         await request.validateUsing(createPropertyValidator)
       const fileCaptionsMap = parseJsonObject(fileCaptions)
 
-      const propertyExists = await Property.query()
-        .where('userId', targetUserIdForProperty)
-        .andWhere('title', payload.title)
-        .andWhere('categoryId', payload.categoryId)
-        .first()
+      if (!allowDuplicateTitle) {
+        const propertyExists = await Property.query()
+          .where('userId', targetUserIdForProperty)
+          .andWhere('title', payload.title)
+          .andWhere('categoryId', payload.categoryId)
+          .first()
 
-      if (propertyExists) {
-        return response.badRequest({
-          success: false,
-          message: 'You have already created a property with this title in the same category.',
-        })
+        if (propertyExists) {
+          return response.conflict({
+            success: false,
+            code: 'DUPLICATE_TITLE_IN_CATEGORY',
+            message: 'You have already created a property with this title in the same category.',
+          })
+        }
       }
 
       if (files && Array.isArray(files)) {

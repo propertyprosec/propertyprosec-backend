@@ -19,6 +19,7 @@ export const createPropertyValidator = vine.compile(
     meta: vine.string().optional(),
     fileCaptions: vine.string().optional(),
     existingFileCaptions: vine.string().optional(),
+    allowDuplicateTitle: vine.boolean().optional(),
 
     stateId: vine.string().exists(async (db, value) => {
       const state = await db.from('states').where('id', value).first()

@@ -22,6 +22,7 @@ export const createProductValidator = vine.compile(
     meta: vine.string().optional(),
     fileCaptions: vine.string().optional(),
     existingFileCaptions: vine.string().optional(),
+    allowDuplicateTitle: vine.boolean().optional(),
 
     // Inventory
     negotiable: vine.boolean().optional(),
