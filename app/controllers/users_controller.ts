@@ -13,6 +13,7 @@ import db from '@adonisjs/lucid/services/db'
 import PropertyPurchase from '#models/property_purchase'
 import InspectionDetail from '#models/inspection_detail'
 import Product from '#models/product'
+import Property from '#models/property'
 import SubscriptionLifecycleService from '#services/subscription_lifecycle'
 import { DateTime } from 'luxon'
 
@@ -418,6 +419,27 @@ export default class UsersController {
         .if(isAdminOrOwner, (q) => q.preload('banks'))
         .firstOrFail()
 
+      const [userProperties, userProducts] = await Promise.all([
+        Property.query()
+          .where('user_id', user.id)
+          .if(!isAdminOrOwner, (q) => q.where('status', 'published'))
+          .preload('files')
+          .preload('category')
+          .preload('state')
+          .preload('city')
+          .orderBy('created_at', 'desc')
+          .limit(12),
+        Product.query()
+          .where('user_id', user.id)
+          .if(!isAdminOrOwner, (q) => q.where('status', 'published'))
+          .preload('files')
+          .preload('category')
+          .preload('state')
+          .preload('city')
+          .orderBy('created_at', 'desc')
+          .limit(12),
+      ])
+
       if (!isAdminOrOwner) {
         return response.ok({
           success: true,
@@ -437,6 +459,8 @@ export default class UsersController {
             businessRegNo: user.businessRegNo,
             businessAddress: user.businessAddress,
             profileFiles: user.profileFiles,
+            properties: userProperties,
+            products: userProducts,
             createdAt: user.createdAt,
           },
         })
@@ -445,7 +469,11 @@ export default class UsersController {
       return response.ok({
         success: true,
         message: 'User fetched successfully',
-        data: user,
+        data: {
+          ...user.serialize(),
+          properties: userProperties,
+          products: userProducts,
+        },
       })
     } catch (error) {
       return response.status(getErrorStatus(error, 500)).send(getErrorObject(error))
