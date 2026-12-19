@@ -1,5 +1,5 @@
 import { EMAIL_TEMPLATES } from '#constants/auth'
-import { EMAIL } from '#constants/general'
+import { EMAIL, EMAIL_FOOTER_DATA } from '#constants/general'
 import { BaseMail } from '@adonisjs/mail'
 
 export default class VerifyENotification extends BaseMail {
@@ -31,7 +31,7 @@ export default class VerifyENotification extends BaseMail {
       .htmlView(this.emailTemplate, {
         resetLink: this.resetLink,
         otp: this.otp,
-        supportEmail: EMAIL.SUPPORT,
+        ...EMAIL_FOOTER_DATA,
       })
   }
 

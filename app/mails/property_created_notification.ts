@@ -1,4 +1,4 @@
-import { EMAIL } from '#constants/general'
+import { EMAIL, EMAIL_FOOTER_DATA } from '#constants/general'
 import { BaseMail } from '@adonisjs/mail'
 
 interface PropertyCreatedData {
@@ -30,7 +30,7 @@ export default class PropertyCreatedNotification extends BaseMail {
         userName: this.propertyData.userName,
         propertyTitle: this.propertyData.propertyTitle,
         propertyId: this.propertyData.propertyId,
-        supportEmail: EMAIL.SUPPORT,
+        ...EMAIL_FOOTER_DATA,
       })
   }
 

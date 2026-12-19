@@ -1,9 +1,17 @@
 import env from '#start/env'
 
+const frontendBaseUrl = env.get('FRONT_END_URL').replace(/\/+$/, '')
+
 export const EMAIL = {
   PROSEC: env.get('EMAIL_FROM_ADDRESS', 'team@propertyprosec.com'),
   SUPPORT: env.get('SUPPORT_EMAIL', 'propertysec@gmail.com'),
 }
+
+export const EMAIL_FOOTER_DATA = {
+  supportEmail: EMAIL.SUPPORT,
+  privacyPolicyUrl: `${frontendBaseUrl}/privacy-policy`,
+  termsUrl: `${frontendBaseUrl}/terms-and-conditions`,
+} as const
 export const ACCEPTED_IMAGE_TYPES = [
   'png',
   'jpg',

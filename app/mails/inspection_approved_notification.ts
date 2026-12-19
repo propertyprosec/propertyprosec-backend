@@ -1,4 +1,4 @@
-import { EMAIL } from '#constants/general'
+import { EMAIL, EMAIL_FOOTER_DATA } from '#constants/general'
 import { BaseMail } from '@adonisjs/mail'
 
 interface InspectionApprovedData {
@@ -32,7 +32,7 @@ export default class InspectionApprovedNotification extends BaseMail {
         propertyTitle: this.inspectionData.propertyTitle,
         inspectionId: this.inspectionData.inspectionId,
         inspectionAmount: this.inspectionData.inspectionAmount,
-        supportEmail: EMAIL.SUPPORT,
+        ...EMAIL_FOOTER_DATA,
       })
   }
 

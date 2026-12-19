@@ -1,5 +1,5 @@
 import { EMAIL_TEMPLATES } from '#constants/auth'
-import { EMAIL } from '#constants/general'
+import { EMAIL, EMAIL_FOOTER_DATA } from '#constants/general'
 import { BaseMail } from '@adonisjs/mail'
 
 interface WelcomeMailData {
@@ -10,7 +10,7 @@ interface WelcomeMailData {
 export default class WelcomeNotification extends BaseMail {
   private data: WelcomeMailData
   from = EMAIL.PROSEC
-  subject = 'Welcome to Prosec Properties!'
+  subject = 'Welcome to Property Prosec!'
 
   constructor(data: WelcomeMailData) {
     super()
@@ -24,7 +24,7 @@ export default class WelcomeNotification extends BaseMail {
       .subject(this.subject)
       .htmlView(EMAIL_TEMPLATES.WELCOME_EMAIL, {
         userName: this.data.userName,
-        supportEmail: EMAIL.SUPPORT,
+        ...EMAIL_FOOTER_DATA,
       })
   }
 }

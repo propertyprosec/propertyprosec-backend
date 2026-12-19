@@ -1,4 +1,4 @@
-import { EMAIL } from '#constants/general'
+import { EMAIL, EMAIL_FOOTER_DATA } from '#constants/general'
 import { BaseMail } from '@adonisjs/mail'
 
 interface LoanApprovedData {
@@ -32,7 +32,7 @@ export default class LoanApprovedNotification extends BaseMail {
         loanAmount: this.loanData.loanAmount,
         loanId: this.loanData.loanId,
         loanDuration: this.loanData.loanDuration,
-        supportEmail: EMAIL.SUPPORT,
+        ...EMAIL_FOOTER_DATA,
       })
   }
 

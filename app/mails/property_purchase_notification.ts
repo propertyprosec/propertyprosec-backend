@@ -1,4 +1,4 @@
-import { EMAIL } from '#constants/general'
+import { EMAIL, EMAIL_FOOTER_DATA } from '#constants/general'
 import { BaseMail } from '@adonisjs/mail'
 
 interface PropertyPurchaseData {
@@ -38,7 +38,7 @@ export default class PropertyPurchaseNotification extends BaseMail {
         currency: this.purchaseData.currency,
         transactionReference: this.purchaseData.transactionReference,
         purchaseDate: this.purchaseData.purchaseDate,
-        supportEmail: EMAIL.SUPPORT,
+        ...EMAIL_FOOTER_DATA,
       })
   }
 
