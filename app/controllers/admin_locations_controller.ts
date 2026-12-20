@@ -23,7 +23,16 @@ export default class AdminLocationsController {
     const uniqueCountryIds = Array.from(
       new Set([DEFAULT_COUNTRY_ID, ...countryIds.filter((id): id is number => Boolean(id))])
     )
-    const keys = ['states', 'countries', ...uniqueCountryIds.map((id) => `country:${id}`)]
+    const keys = [
+      'states',
+      'countries',
+      'countries:with-states',
+      ...uniqueCountryIds.flatMap((id) => [
+        `country:${id}`,
+        `country:${id}:states`,
+        `country:${id}:states:with-cities`,
+      ]),
+    ]
     await Promise.all(keys.map((key) => cache.delete({ key }).catch(() => null)))
   }
 

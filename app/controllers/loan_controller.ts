@@ -176,6 +176,48 @@ export default class LoansController {
     }
   }
 
+  async discardOngoingLoanRequest({ auth, response, logger }: HttpContext) {
+    try {
+      await auth.authenticate()
+      const user = auth.user!
+
+      const loanRequest = await this.getActiveLoanRequest(user.id)
+      if (!loanRequest) {
+        return response.ok({
+          success: true,
+          message: 'No ongoing loan draft to discard',
+        })
+      }
+
+      await Promise.all([
+        LoanFile.query().where('loanId', loanRequest.id).delete(),
+        Bank.query().where('contextId', loanRequest.id).where('contextType', 'loan').delete(),
+        Employment.query()
+          .where('contextId', loanRequest.id)
+          .where('contextType', 'loan')
+          .delete(),
+        Landlord.query()
+          .where('contextId', loanRequest.id)
+          .where('contextType', 'loan')
+          .delete(),
+        Guarantor.query()
+          .where('contextId', loanRequest.id)
+          .where('contextType', 'loan')
+          .delete(),
+      ])
+
+      await loanRequest.delete()
+
+      return response.ok({
+        success: true,
+        message: 'Ongoing loan draft discarded successfully',
+      })
+    } catch (error) {
+      logger.error(getErrorObject(error))
+      return response.badRequest(errorResponse('Failed to discard ongoing loan draft'))
+    }
+  }
+
   private async handlePersonalInfo({ request, response, user }: HandleStepParams) {
     const existingActiveLoan = await Loan.query()
       .where('userId', user.id)
@@ -267,10 +309,6 @@ export default class LoansController {
         .save()
 
       if (payload.personalImages && payload.personalImages.length > 0) {
-        await LoanFile.query()
-          .where('loanId', loanRequest.id)
-          .where('fileType', 'personal_photo')
-          .delete()
         const uploadFiles = await FilesService.uploadFiles(payload.personalImages)
         await this.saveLoanFiles(loanRequest.id, uploadFiles, 'personal_photo', user.id)
       }
@@ -308,10 +346,6 @@ export default class LoansController {
 
     if (hasNewStatement && payload.bankStatement) {
       const bankStatement = await FilesService.uploadFiles(payload.bankStatement)
-      await LoanFile.query()
-        .where('loanId', loanRequest.id)
-        .where('fileType', 'bank_statement')
-        .delete()
       await this.saveLoanFiles(loanRequest.id, bankStatement, 'bank_statement', user.id)
     }
 

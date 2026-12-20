@@ -5,21 +5,35 @@ import { createCountryValidator, updateCountryValidator } from '#validators/loca
 import type { HttpContext } from '@adonisjs/core/http'
 import cache from '@adonisjs/cache/services/main'
 
+const LOCATION_CACHE_CONTROL = 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800'
+
 export default class CountriesController {
-  public async index({ response, logger }: HttpContext) {
+  public async index({ request, response, logger }: HttpContext) {
     try {
+      const includeStates = request.qs().includeStates === 'true'
+      const cacheKey = includeStates ? 'countries:with-states' : 'countries'
+
       const countries = await cache.getOrSet({
-        key: 'countries',
+        key: cacheKey,
         factory: async () => {
-          const result = await Country.query()
-            .preload('states', (q) => q.orderBy('name', 'asc'))
-            .orderBy('created_at', 'desc')
+          const query = Country.query()
+            .select(['id', 'name', 'iso', 'emoji'])
+            .orderBy('name', 'asc')
+
+          if (includeStates) {
+            query.preload('states', (q) =>
+              q.select(['id', 'name', 'countryId', 'stateCode']).orderBy('name', 'asc')
+            )
+          }
+
+          const result = await query
           return result.map((r) => r.toJSON())
         },
-        ttl: '10m',
+        ttl: '24h',
       })
 
       logger.info('Countries fetched successfully')
+      response.header('Cache-Control', LOCATION_CACHE_CONTROL)
 
       return response.ok({
         success: true,
@@ -42,7 +56,10 @@ export default class CountriesController {
       })
 
       // Invalidate cache
-      await cache.delete({ key: 'countries' })
+      await Promise.all([
+        cache.delete({ key: 'countries' }),
+        cache.delete({ key: 'countries:with-states' }),
+      ])
 
       logger.info(`Country created successfully with ID: ${country.id}`)
 
@@ -65,16 +82,21 @@ export default class CountriesController {
           const result = await Country.query()
             .where('id', params.id)
             .preload('states', (statesQuery) => {
-              statesQuery.orderBy('name').preload('cities', (citiesQuery) => {
-                citiesQuery.orderBy('name')
-              })
+              statesQuery
+                .select(['id', 'name', 'countryId', 'stateCode'])
+                .orderBy('name')
+                .preload('cities', (citiesQuery) => {
+                  citiesQuery.select(['id', 'name', 'stateId']).orderBy('name')
+                })
             })
             .firstOrFail()
 
           return result.toJSON()
         },
-        ttl: '1h',
+        ttl: '24h',
       })
+
+      response.header('Cache-Control', LOCATION_CACHE_CONTROL)
 
       return response.ok({
         success: true,
@@ -90,12 +112,32 @@ export default class CountriesController {
     }
   }
 
-  public async states({ params, response, logger }: HttpContext) {
+  public async states({ params, request, response, logger }: HttpContext) {
     try {
-      const states = await State.query()
-        .where('countryId', params.id)
-        .preload('cities', (q) => q.orderBy('name', 'asc'))
-        .orderBy('name', 'asc')
+      const includeCities = request.qs().includeCities === 'true'
+      const cacheKey = includeCities
+        ? `country:${params.id}:states:with-cities`
+        : `country:${params.id}:states`
+
+      const states = await cache.getOrSet({
+        key: cacheKey,
+        factory: async () => {
+          const query = State.query()
+            .where('countryId', params.id)
+            .select(['id', 'name', 'countryId', 'stateCode'])
+            .orderBy('name', 'asc')
+
+          if (includeCities) {
+            query.preload('cities', (q) => q.select(['id', 'name', 'stateId']).orderBy('name', 'asc'))
+          }
+
+          const result = await query
+          return result.map((r) => r.toJSON())
+        },
+        ttl: '24h',
+      })
+
+      response.header('Cache-Control', LOCATION_CACHE_CONTROL)
 
       return response.ok({
         success: true,
@@ -118,7 +160,10 @@ export default class CountriesController {
       await country.merge({ name }).save()
 
       // Invalidate cache
-      await cache.delete({ key: 'countries' })
+      await Promise.all([
+        cache.delete({ key: 'countries' }),
+        cache.delete({ key: 'countries:with-states' }),
+      ])
 
       logger.info(`Country updated successfully with ID: ${params.id}`)
 
@@ -144,7 +189,10 @@ export default class CountriesController {
       await country.delete()
 
       // Invalidate cache
-      await cache.delete({ key: 'countries' })
+      await Promise.all([
+        cache.delete({ key: 'countries' }),
+        cache.delete({ key: 'countries:with-states' }),
+      ])
 
       logger.info(`Country deleted successfully with ID: ${params.id}`)
 
