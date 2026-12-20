@@ -4,7 +4,7 @@ const frontendBaseUrl = env.get('FRONT_END_URL').replace(/\/+$/, '')
 
 export const EMAIL = {
   PROSEC: env.get('EMAIL_FROM_ADDRESS', 'team@propertyprosec.com'),
-  SUPPORT: env.get('SUPPORT_EMAIL', 'propertysec@gmail.com'),
+  SUPPORT: env.get('SUPPORT_EMAIL', 'team@propertyprosec.com'),
 }
 
 export const EMAIL_FOOTER_DATA = {
